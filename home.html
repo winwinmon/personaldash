@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PersonalDash - personal expense dashboard</title>
+<meta name="description" content="PersonalDash is a personal expense and trip dashboard that keeps your data as CSV files in your own Google Drive.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#fff3ff;--hdr:#ffd4fe;--ink:#2b1630;--mut:#6f5a74;--line:#f1d2f0;--acc:#b0179e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--hdr);padding:28px 20px;text-align:center;border-bottom:1px solid var(--line)}
+header img{width:72px;height:72px;border-radius:18px}
+h1{margin:10px 0 4px;font-size:28px}
+header p{margin:0;color:var(--mut)}
+main{max-width:720px;margin:0 auto;padding:20px}
+section{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:14px 0}
+h2{font-size:18px;margin:0 0 6px}
+ul{margin:6px 0 0;padding-left:20px}
+.btn{display:inline-block;background:var(--acc);color:#fff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:12px;margin-top:6px}
+a{color:var(--acc)}
+footer{text-align:center;color:var(--mut);font-size:14px;padding:20px}
+</style>
+</head>
+<body>
+<header>
+  <img src="icon-192.png" alt="PersonalDash icon">
+  <h1>PersonalDash</h1>
+  <p>A personal expense and trip dashboard that keeps your data in your own Google Drive.</p>
+</header>
+<main>
+  <section>
+    <h2>What it is</h2>
+    <p>PersonalDash is a small web app for one person to log expenses, track their next trip and see spending at a glance. It works on phone and computer and can be installed like an app. It also works offline and syncs when you are back online.</p>
+    <a class="btn" href="index.html">Open PersonalDash</a>
+  </section>
+  <section>
+    <h2>What it does</h2>
+    <ul>
+      <li>Log expenses with category, currency, payment type, tags and notes.</li>
+      <li>Report in SGD or IDR using exchange rates you maintain yourself.</li>
+      <li>Dashboard with a trip countdown, monthly spending and trends.</li>
+      <li>Import and export plain CSV files.</li>
+    </ul>
+  </section>
+  <section>
+    <h2>How it uses Google</h2>
+    <p>When you choose <b>Connect to Drive</b>, PersonalDash asks Google for one permission: access to <b>only the files and folders it creates itself</b> (the <code>drive.file</code> scope). It uses this to keep a folder called <b>PersonalDashboard</b> in your Drive containing your CSV files. It cannot see any of your other Drive files.</p>
+    <p>PersonalDash has no server and no developer-side database. Your data stays on your device and in your own Drive. Read the <a href="privacy.html">Privacy Policy</a> for details.</p>
+  </section>
+  <section>
+    <h2>Who it is for</h2>
+    <p>PersonalDash is a personal project made for private use by its owner. It is not a commercial product or service.</p>
+  </section>
+</main>
+<footer><a href="privacy.html">Privacy Policy</a> · <a href="index.html">Open app</a></footer>
+</body>
+</html>

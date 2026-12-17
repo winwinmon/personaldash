@@ -1,7 +1,7 @@
 /* Service worker: caches the app shell so PersonalDash opens offline.
    Strategy: serve from cache immediately, refresh the cache in the background.
    => After you upload a new version, open the app twice to see it. Bump CACHE to force it. */
-const CACHE = 'personaldash-v1';
+const CACHE = 'personaldash-v2';
 const SHELL = ['./', 'index.html', 'core.js', 'app.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
