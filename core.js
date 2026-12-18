@@ -157,6 +157,43 @@ Core.merge3 = function (base, local, remote, keyFn) {
   return { cols, rows: out, stats: { addedLocal: added.length, removedLocal: removedN } };
 };
 
+/* ---------------- IDs (so renames are not confused with delete + add) ---------------- */
+Core.slug = s => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'x';
+Core.newId = prefix => prefix + '-' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 7);
+Core.isActiveFlag = v => !/^(n|no|0|false|inactive|archived)/i.test(String(v || '').trim());
+/* Gives every categories.csv row a Category ID and Subcategory ID (old 3-column files get them on first load).
+   IDs are derived from the names, so two devices migrating the same file produce identical IDs. Returns true if anything changed. */
+Core.assignCategoryIds = function (rows) {
+  let changed = false; const catId = new Map(), used = new Set();
+  rows.forEach(r => { const c = (r['Category'] || '').trim().toLowerCase(); if (r['Category ID'] && c && !catId.has(c)) catId.set(c, r['Category ID']); if (r['Subcategory ID']) used.add(r['Subcategory ID']); });
+  const usedCat = new Set(catId.values());
+  rows.forEach(r => {
+    const c = (r['Category'] || '').trim(), sName = (r['Subcategory'] || '').trim(); if (!c || !sName) return;
+    const ck = c.toLowerCase();
+    if (!catId.has(ck)) { let id = 'cat-' + Core.slug(c), n = 2; while (usedCat.has(id)) id = 'cat-' + Core.slug(c) + '-' + n++; usedCat.add(id); catId.set(ck, id); }
+    if (r['Category ID'] !== catId.get(ck)) { r['Category ID'] = catId.get(ck); changed = true; }
+    if (!r['Subcategory ID']) { let id = 'sub-' + Core.slug(sName), n = 2; while (used.has(id)) id = 'sub-' + Core.slug(sName) + '-' + n++; used.add(id); r['Subcategory ID'] = id; changed = true; }
+    if (r['Active'] !== 'N' && r['Active'] !== 'Y') { const v = Core.isActiveFlag(r['Active']) ? 'Y' : 'N'; r['Active'] = v; changed = true; }
+  });
+  return changed;
+};
+Core.hash36 = str => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); };
+/* Gives every expense row an ID. Old rows get a content-based ID (+ occurrence number), so devices agree; duplicates of an ID are re-issued. */
+Core.assignExpenseIds = function (rows) {
+  let changed = false; const seen = new Set(), occ = new Map();
+  rows.forEach(r => { const id = (r['ID'] || '').trim(); if (id && !seen.has(id)) seen.add(id); });
+  const first = new Set();
+  rows.forEach(r => {
+    let id = (r['ID'] || '').trim();
+    if (id && !first.has(id)) { first.add(id); if (r['ID'] !== id) { r['ID'] = id; } return; }
+    const base = Core.hash36(['Date', 'Subcategory', 'Currency', 'Amount', 'Payment Type', 'Channel', 'Note', 'Tag'].map(c => String(r[c] || '').trim()).join('|'));
+    let n = (occ.get(base) || 0) + 1, nid;
+    do { nid = 'e' + base + (n > 1 ? '-' + n : ''); n++; } while (seen.has(nid));
+    occ.set(base, n - 1); seen.add(nid); first.add(nid); r['ID'] = nid; changed = true;
+  });
+  return changed;
+};
+
 /* ---------------- FX ----------------
    Rates are stored as "IDR per 1 unit" (IDR = 1). Any pair is derived: A->B = rate[A] / rate[B].
    Current month (and future) uses the current table; past months use the month-end history for
@@ -228,10 +265,41 @@ Core.convertExpense = function (e, fx, target) {
   return e;
 };
 
+/* ---------------- trips: which expenses belong to which trip ----------------
+   1) an expense carrying a trip's Tag belongs to that trip (even outside its dates; if several trips share the tag, the one
+      containing the date, else the nearest);  2) otherwise an expense dated inside a trip belongs to it (if trips overlap, the later start wins).
+   trips: [{i, start, end, tag}], exps: normalised expenses. Returns Map(trip.i -> [expense]). */
+Core.attributeToTrips = function (trips, exps) {
+  const by = new Map(trips.map(t => [t.i, []])), tagMap = new Map();
+  trips.forEach(t => { if (t.tag) { const k = t.tag.toLowerCase(); if (!tagMap.has(k)) tagMap.set(k, []); tagMap.get(k).push(t); } });
+  exps.forEach(e => {
+    if (e.issue || !e.date) return;
+    let hit = null;
+    for (const tg of e.tags || []) {
+      const c = tagMap.get(String(tg).toLowerCase()); if (!c) continue;
+      hit = c.find(x => e.date >= x.start && e.date <= x.end) || c.slice().sort((a, b) => Math.min(Math.abs(Core.dayDiff(e.date, a.start)), Math.abs(Core.dayDiff(e.date, a.end))) - Math.min(Math.abs(Core.dayDiff(e.date, b.start)), Math.abs(Core.dayDiff(e.date, b.end))))[0]; break;
+    }
+    if (!hit) { const c = trips.filter(x => e.date >= x.start && e.date <= x.end); if (c.length) hit = c.reduce((a, b) => (b.start > a.start ? b : a)); }
+    if (hit) by.get(hit.i).push(e);
+  });
+  return by;
+};
+/* totals for one trip (report currency). items: attributed expenses. */
+Core.tripStats = function (t, items) {
+  let spent = 0, miss = 0, est = false, inside = 0, outside = 0; const cats = new Map(), days = new Map();
+  items.forEach(e => {
+    if (typeof e.tot !== 'number') { miss++; return; }
+    spent += e.tot; if (e.est) est = true;
+    const c = cats.get(e.cat) || 0; cats.set(e.cat, c + e.tot);
+    if (e.date >= t.start && e.date <= t.end) { inside += e.tot; days.set(e.date, (days.get(e.date) || 0) + e.tot); } else outside += e.tot;
+  });
+  return { spent, miss, est, inside, outside, cats: [...cats.entries()].sort((a, b) => b[1] - a[1]), days, n: items.length };
+};
+
 /* ---------------- files + seed data ---------------- */
 Core.FILES = {
   settings:      { file: 'settings.csv',      cols: ['Key', 'Value'],                    key: r => r['Key'] },
-  categories:    { file: 'categories.csv',    cols: ['Category', 'Subcategory', 'Icon'], key: r => (r['Subcategory'] || '').toLowerCase() },
+  categories:    { file: 'categories.csv',    cols: ['Category ID', 'Category', 'Subcategory ID', 'Subcategory', 'Icon', 'Active'], key: r => r['Subcategory ID'] || (r['Subcategory'] || '').toLowerCase() },
   currencies:    { file: 'currencies.csv',    cols: ['Currency', 'Default'],             key: r => (r['Currency'] || '').toUpperCase() },
   payment_types: { file: 'payment_types.csv', cols: ['Payment Type'],                    key: r => (r['Payment Type'] || '').toLowerCase() },
   fx_current:    { file: 'fx_current.csv',    cols: ['Currency', 'Rate to IDR'],         key: r => (r['Currency'] || '').toUpperCase() },
@@ -240,8 +308,8 @@ Core.FILES = {
   balances:      { file: 'balances.csv',      cols: ['Month', 'Account', 'Amount'],      key: r => (Core.parseMonth(r['Month']) || r['Month'] || '') + '|' + (r['Account'] || '').toLowerCase() },
   packages:      { file: 'packages.csv',      cols: ['ID', 'Name', 'Provider', 'Purchase Date', 'Sessions', 'Expiry Date', 'Price', 'Currency', 'Status', 'Note'], key: r => r['ID'] },
   package_usage: { file: 'package_usage.csv', cols: ['Date', 'Package', 'Note'],         key: null },
-  trips:         { file: 'trips.csv',         cols: ['Name', 'Start Date', 'End Date', 'Note'], key: null },
-  expenses:      { file: 'expenses.csv',      cols: ['Date', 'Category', 'Subcategory', 'Currency', 'Amount', 'Billed Amount', 'Billed Currency', 'Payment Type', 'Channel', 'Note', 'Tag'], key: null },
+  trips:         { file: 'trips.csv',         cols: ['Name', 'Start Date', 'End Date', 'Note', 'Budget', 'Budget Currency', 'Tag'], key: null },
+  expenses:      { file: 'expenses.csv',      cols: ['Date', 'Category', 'Subcategory', 'Currency', 'Amount', 'Billed Amount', 'Billed Currency', 'Payment Type', 'Channel', 'Note', 'Tag', 'ID'], key: null },
   error_log:     { file: 'error_log.csv',     cols: ['Timestamp', 'Device', 'Level', 'Area', 'Message', 'Detail'], key: null }
 };
 
@@ -276,7 +344,7 @@ Core.seedRows = function (name) {
   const D = Core.DEFAULTS;
   switch (name) {
     case 'settings': return [{ Key: 'report_currency', Value: 'SGD' }, { Key: 'widgets', Value: 'trip,summary,assets,packages,trend,categories' }, { Key: 'theme', Value: 'pink' }];
-    case 'categories': { const o = []; D.categories.forEach(([c, ic, subs]) => subs.forEach(s => o.push({ Category: c, Subcategory: s, Icon: ic }))); return o; }
+    case 'categories': { const o = []; D.categories.forEach(([c, ic, subs]) => subs.forEach(s => o.push({ 'Category ID': '', Category: c, 'Subcategory ID': '', Subcategory: s, Icon: ic, Active: 'Y' }))); Core.assignCategoryIds(o); return o; }
     case 'currencies': return D.currencies.map(c => ({ Currency: c, Default: c === D.defaultCurrency ? 'Y' : '' }));
     case 'payment_types': return D.payments.map(p => ({ 'Payment Type': p }));
     case 'fx_current': return Object.keys(D.fxCurrent).map(c => ({ Currency: c, 'Rate to IDR': String(D.fxCurrent[c]) }));
@@ -358,8 +426,8 @@ Core.IMPORT = {
   },
   trips: {
     label: 'Trips', file: 'personaldash_template_trips.csv', read: Core.FILES.trips.cols, required: ['Name', 'Start Date'],
-    tpl: ['Name', 'Start Date', 'End Date', 'Note'],
-    example: [['#Tokyo', '2027-01-09', '2027-01-14', 'Cherry blossom'], ['# Delete the leading # to use a row. End Date is optional (defaults to the start date).']]
+    tpl: ['Name', 'Start Date', 'End Date', 'Note', 'Budget', 'Budget Currency', 'Tag'],
+    example: [['#Tokyo', '2027-01-09', '2027-01-14', 'Cherry blossom', '1500', 'SGD', 'tokyo27'], ['# Delete the leading # to use a row. End Date, Budget, Budget Currency and Tag are optional. Tag: expenses carrying this tag count toward the trip even outside its dates.']]
   },
   fx: {
     label: 'FX rates', file: 'personaldash_template_fx_rates.csv', read: Core.FILES.fx_history.cols, required: ['Currency', 'Rate to IDR'],
@@ -386,13 +454,16 @@ Core.prepareImport = function (kind, text, ctx) {
   const pn = (v, line) => { if (mode === 'auto' && Core.isAmbiguousNum(v, true)) out.ambiguous.push({ line, value: String(v).trim(), read: Core.parseNum(v, 'auto') }); return Core.parseNum(v, mode); };
   let tb;
   try { tb = Core.tableFromText(text, spec.read); } catch (e) { out.fatal = 'This file does not look like the ' + spec.label + ' template. ' + e.message; return out; }
-  const miss = spec.required.filter(c => tb.missingCols.includes(c));
+  const update = ctx.mode === 'update', present = c => !tb.missingCols.includes(c);
+  const need = update && kind === 'expenses' && present('ID') ? ['ID'] : update && kind === 'trips' ? ['Name'] : spec.required;
+  const miss = need.filter(c => tb.missingCols.includes(c));
   if (miss.length) { out.fatal = 'Missing required column(s): ' + miss.join(', ') + '. Download the template to see the expected layout.'; return out; }
   const isComment = r => { const f = spec.read.map(c => r[c]).find(v => v !== ''); return f !== undefined && f.charAt(0) === '#'; };
   const upper = s => String(s || '').trim().toUpperCase();
   let cnt = new Map(), line = 1;
   if (kind === 'expenses') (ctx.existing || []).forEach(r => { const k = Core.expenseSig(r); cnt.set(k, (cnt.get(k) || 0) + 1); });
   if (kind === 'trips') (ctx.existing || []).forEach(r => { const k = Core.tripSig(r); cnt.set(k, (cnt.get(k) || 0) + 1); });
+  const byId = new Map(); if (kind === 'expenses') (ctx.existing || []).forEach(r => { const id = String(r['ID'] || '').trim(); if (id && !byId.has(id)) byId.set(id, r); });
   const histMap = new Map();
   if (kind === 'fx') (ctx.fxHist || []).forEach(r => { const d = Core.parseDate(r['Date']), c = upper(r['Currency']), v = Core.parseNum(r['Rate to IDR']); if (d && c && v > 0) histMap.set(d.slice(0, 7) + '|' + c, v); });
   const sameRate = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
@@ -401,30 +472,71 @@ Core.prepareImport = function (kind, text, ctx) {
     line++;
     if (isComment(r)) continue;
     if (kind === 'expenses') {
-      const date = Core.parseDate(r['Date']), amt = pn(r['Amount'], line), sub = String(r['Subcategory'] || '').trim(), errs = [], warns = [];
-      if (!date) errs.push('invalid date "' + r['Date'] + '"');
-      if (isNaN(amt)) errs.push('invalid amount "' + r['Amount'] + '"'); else if (amt === 0) errs.push('amount is zero');
-      if (!sub) errs.push('missing subcategory');
-      let bill = null; if (String(r['Billed Amount']).trim() !== '') { bill = pn(r['Billed Amount'], line); if (isNaN(bill)) errs.push('invalid billed amount "' + r['Billed Amount'] + '"'); }
-      const cur = upper(r['Currency']) || ctx.defaultCur;
-      if (!/^[A-Z]{3}$/.test(cur)) errs.push('invalid currency "' + r['Currency'] + '"');
+      const idRaw = String(r['ID'] || '').trim(), target = (update && idRaw) ? byId.get(idRaw) || null : null;
+      const cols = (target ? spec.read.filter(c => c !== 'Category' && present(c)) : spec.read).filter(c => c !== 'ID');
+      const has = c => cols.includes(c), patch = {}, errs = [], warns = [];
+      if (has('Date')) { const d = Core.parseDate(r['Date']); if (!d) errs.push('invalid date "' + r['Date'] + '"'); patch['Date'] = d || ''; }
+      if (has('Amount')) { const a = pn(r['Amount'], line); if (isNaN(a)) errs.push('invalid amount "' + r['Amount'] + '"'); else if (a === 0) errs.push('amount is zero'); patch['Amount'] = isNaN(a) ? '' : String(a); }
+      if (has('Subcategory')) {
+        const sub = String(r['Subcategory'] || '').trim(); if (!sub) errs.push('missing subcategory');
+        const m = ctx.subMap.get(sub.toLowerCase()); if (!m && sub) warns.push('subcategory "' + sub + '" is not in Master data');
+        patch['Subcategory'] = m ? m.sub : sub; patch['Category'] = m ? m.cat : String(r['Category'] || '').trim();
+      }
+      if (has('Currency')) { const cur = upper(r['Currency']) || ctx.defaultCur; if (!/^[A-Z]{3}$/.test(cur)) errs.push('invalid currency "' + r['Currency'] + '"'); else if (!ctx.currencies.includes(cur)) warns.push('currency ' + cur + ' is not in Master data'); patch['Currency'] = cur; }
+      if (has('Billed Amount')) { const raw = String(r['Billed Amount'] == null ? '' : r['Billed Amount']).trim(); let b = ''; if (raw !== '') { const n = pn(raw, line); if (isNaN(n)) errs.push('invalid billed amount "' + raw + '"'); else b = String(n); } patch['Billed Amount'] = b; }
+      if (has('Billed Amount') || has('Billed Currency')) {
+        const hasBill = patch['Billed Amount'] !== undefined ? patch['Billed Amount'] !== '' : String(target ? target['Billed Amount'] || '' : '').trim() !== '';
+        let bc = upper(r['Billed Currency']); if (!hasBill) bc = ''; else if (!bc) bc = ctx.report; patch['Billed Currency'] = bc;
+      }
+      if (has('Payment Type')) { const pay = String(r['Payment Type'] || '').trim(), pm = ctx.pays.find(p => p.toLowerCase() === pay.toLowerCase()); if (pay && !pm) warns.push('payment type "' + pay + '" is not in Master data'); patch['Payment Type'] = pm || pay; }
+      if (has('Channel')) patch['Channel'] = r['Channel'] || '';
+      if (has('Note')) patch['Note'] = r['Note'] || '';
+      if (has('Tag')) patch['Tag'] = Core.splitTags(r['Tag']).join('; ');
+      if (!target && update && idRaw && errs.length) errs.unshift('ID "' + idRaw + '" was not found (and the row cannot be added as new)');
       if (errs.length) { out.errors.push({ line, msg: errs.join('; ') }); continue; }
-      if (!ctx.currencies.includes(cur)) warns.push('currency ' + cur + ' is not in Master data');
-      const m = ctx.subMap.get(sub.toLowerCase()); if (!m) warns.push('subcategory "' + sub + '" is not in Master data');
-      const pay = String(r['Payment Type'] || '').trim(), pm = ctx.pays.find(p => p.toLowerCase() === pay.toLowerCase());
-      if (pay && !pm) warns.push('payment type "' + pay + '" is not in Master data');
-      let bcur = upper(r['Billed Currency']); if (bill === null) bcur = ''; else if (!bcur) bcur = ctx.report;
-      const row = { 'Date': date, 'Category': m ? m.cat : String(r['Category'] || '').trim(), 'Subcategory': m ? m.sub : sub, 'Currency': cur, 'Amount': String(amt), 'Billed Amount': bill === null ? '' : String(bill), 'Billed Currency': bcur, 'Payment Type': pm || pay, 'Channel': r['Channel'] || '', 'Note': r['Note'] || '', 'Tag': Core.splitTags(r['Tag']).join('; ') };
-      const k = Core.expenseSig(row), dup = (cnt.get(k) || 0) > 0; if (dup) cnt.set(k, cnt.get(k) - 1);
-      out.items.push({ line, row, dup, warns });
+      if (target) {
+        const same = (k, a, b) => k === 'Amount' || k === 'Billed Amount' ? (String(a || '').trim() === '' ? '' : String(Core.parseNum(a))) === b : k === 'Date' ? (Core.parseDate(a) || String(a || '')) === b : k === 'Tag' ? Core.splitTags(a).join('; ') === b : String(a || '').trim() === b;
+        const changes = Object.keys(patch).filter(k => !same(k, target[k], patch[k])).map(k => ({ col: k, from: String(target[k] || ''), to: patch[k] }));
+        out.items.push({ line, row: patch, target, action: changes.length ? 'update' : 'same', dup: !changes.length, changes, warns: changes.length ? warns : [] });
+      } else {
+        if (update && idRaw) warns.push('ID "' + idRaw + '" was not found - added as a new expense');
+        const k = Core.expenseSig(patch), dup = (cnt.get(k) || 0) > 0; if (dup) cnt.set(k, cnt.get(k) - 1);
+        out.items.push({ line, row: patch, action: 'add', dup, warns });
+      }
     } else if (kind === 'trips') {
-      const name = String(r['Name'] || '').trim(), s = Core.parseDate(r['Start Date']), eRaw = String(r['End Date'] || '').trim(), e = eRaw ? Core.parseDate(eRaw) : s, errs = [];
-      if (!name) errs.push('missing name'); if (!s) errs.push('invalid start date "' + r['Start Date'] + '"'); if (eRaw && !e) errs.push('invalid end date "' + eRaw + '"');
+      const name = String(r['Name'] || '').trim(), errs = [];
+      let target = null;
+      if (update && name) {
+        const cands = (ctx.existing || []).filter(x => String(x['Name'] || '').trim().toLowerCase() === name.toLowerCase());
+        if (cands.length === 1) target = cands[0];
+        else if (cands.length > 1) {
+          const sd = present('Start Date') ? Core.parseDate(r['Start Date']) : null; target = sd ? cands.find(x => Core.parseDate(x['Start Date']) === sd) || null : null;
+          if (!target && !sd) { out.errors.push({ line, msg: cands.length + ' trips are named "' + name + '" - add a Start Date column to say which one' }); continue; }
+        }
+      }
+      const cols = (target ? spec.read.filter(c => present(c)) : spec.read), has = c => cols.includes(c), patch = {};
+      if (!name) errs.push('missing name'); else patch['Name'] = name;
+      let s = null, e = null;
+      if (has('Start Date')) { s = Core.parseDate(r['Start Date']); if (!s) errs.push('invalid start date "' + r['Start Date'] + '"'); else patch['Start Date'] = s; } else if (target) s = Core.parseDate(target['Start Date']);
+      if (has('End Date')) { const eRaw = String(r['End Date'] || '').trim(); e = eRaw ? Core.parseDate(eRaw) : s; if (eRaw && !e) errs.push('invalid end date "' + eRaw + '"'); else if (e) patch['End Date'] = e; } else if (target) e = Core.parseDate(target['End Date']) || s;
+      if (has('Note')) patch['Note'] = r['Note'] || '';
+      if (has('Budget')) { const raw = String(r['Budget'] == null ? '' : r['Budget']).trim(); if (raw === '') patch['Budget'] = ''; else { const n = pn(raw, line); if (isNaN(n) || n < 0) errs.push('invalid budget "' + raw + '"'); else patch['Budget'] = String(n); } }
+      if (has('Budget') || has('Budget Currency')) {
+        const hasB = patch['Budget'] !== undefined ? patch['Budget'] !== '' : String(target ? target['Budget'] || '' : '').trim() !== '';
+        let bc = upper(r['Budget Currency']); if (!hasB) bc = ''; else if (!bc) bc = ctx.report || '';
+        if (bc && !/^[A-Z]{3}$/.test(bc)) errs.push('invalid budget currency "' + r['Budget Currency'] + '"'); else patch['Budget Currency'] = bc;
+      }
+      if (has('Tag')) patch['Tag'] = Core.splitTags(r['Tag'])[0] || '';
       if (s && e && e < s) errs.push('end date is before the start date');
       if (errs.length) { out.errors.push({ line, msg: errs.join('; ') }); continue; }
-      const row = { 'Name': name, 'Start Date': s, 'End Date': e, 'Note': r['Note'] || '' };
-      const k = Core.tripSig(row), dup = (cnt.get(k) || 0) > 0; if (dup) cnt.set(k, cnt.get(k) - 1);
-      out.items.push({ line, row, dup, warns: [] });
+      if (target) {
+        const changes = Object.keys(patch).filter(k => (k === 'Start Date' || k === 'End Date' ? (Core.parseDate(target[k]) || String(target[k] || '')) : k === 'Budget' ? (String(target[k] || '').trim() === '' ? '' : String(Core.parseNum(target[k]))) : String(target[k] || '').trim()) !== patch[k]).map(k => ({ col: k, from: String(target[k] || ''), to: patch[k] }));
+        out.items.push({ line, row: patch, target, action: changes.length ? 'update' : 'same', dup: !changes.length, changes, warns: [] });
+      } else {
+        const row = Object.assign({ 'Name': '', 'Start Date': '', 'End Date': '', 'Note': '', 'Budget': '', 'Budget Currency': '', 'Tag': '' }, patch);
+        const k = Core.tripSig(row), dup = (cnt.get(k) || 0) > 0; if (dup) cnt.set(k, cnt.get(k) - 1);
+        out.items.push({ line, row, action: 'add', dup, warns: [] });
+      }
     } else {
       const c = upper(r['Currency']), v = pn(r['Rate to IDR'], line), dRaw = String(r['Date'] || '').trim(), d = dRaw ? Core.parseDate(dRaw) : null, errs = [], warns = [];
       if (!/^[A-Z]{3}$/.test(c)) errs.push('invalid currency "' + r['Currency'] + '"'); else if (c === 'IDR') errs.push('IDR is always 1 - nothing to import');

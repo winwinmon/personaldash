@@ -40,7 +40,7 @@ Netlify or Cloudflare Pages work too. Drag the folder in and you get an https ad
    - **Authorized JavaScript origins** → Add URI → `https://YOURNAME.github.io` (origin only: no `/personaldash`, no trailing slash).
    - Leave redirect URIs empty.
    - Create. Copy the **Client ID**, which ends in `.apps.googleusercontent.com`. The Client ID is not a secret.
-8. Open `config.js` and paste the Client ID between the quotes:
+8. **Your `config.js` already contains your Client ID in this download**, so you can skip the editing. (If you ever make a new client, put its ID between the quotes in `config.js` and upload that file again.) The format is:
    ```js
    window.PERSONALDASH_CONFIG = { clientId: '1234-abcd.apps.googleusercontent.com' };
    ```
@@ -55,7 +55,9 @@ Netlify or Cloudflare Pages work too. Drag the folder in and you get an https ad
 
 (These console paths are from my knowledge of Google's current layout. If a menu is named differently, look for "Clients" or "Credentials".)
 
-Skipping step 8 is fine. You can paste the Client ID into **Settings** inside the app, but then you must do it on each device.
+Because the ID is in `config.js`, the app does not show a Client ID box in Settings. If `config.js` is left empty, the box appears and you can paste the ID there instead (per device).
+
+**About privacy of the Client ID:** a Client ID is public by design. It is visible in the page source and in Google's sign-in URL to anyone who opens the app. What actually protects your data is the **Authorized JavaScript origins** list (only your GitHub Pages address can use it) and your Google sign-in. If you put the files in a *public* GitHub repository, `config.js` is public too. As far as I know, GitHub Pages from a *private* repo needs a paid GitHub plan, so if that matters to you, keep `config.js` out of the repo and paste the ID in Settings on each device instead (empty `config.js`).
 
 ---
 
@@ -100,12 +102,12 @@ Files in `PersonalDashboard`, all plain CSV you can open in Excel or Sheets:
 
 | File | What it holds |
 |---|---|
-| `expenses.csv` | Every expense |
-| `categories.csv` | Category, Subcategory, Icon. Edit in the app (Master data) or here |
+| `expenses.csv` | Every expense. The last column, **ID**, is added automatically so that an import can update an existing row. Do not edit or delete it |
+| `categories.csv` | Category ID, Category, Subcategory ID, Subcategory, Icon, Active (`Y`/`N`). The **IDs are how the app tells a rename from a delete + add: do not edit them**. Edit names in the app (Master data) rather than here. Older files without IDs get them automatically the first time the new version opens |
 | `currencies.csv`, `payment_types.csv` | Master lists. `Default = Y` marks the default currency |
 | `fx_current.csv` | One row per currency: **IDR per 1 unit** |
 | `fx_history.csv` | Month-end rates: Date, Currency, IDR per 1 unit |
-| `trips.csv` | Trips for the countdown |
+| `trips.csv` | Trips: Name, Start Date, End Date, Note, Budget, Budget Currency, Tag |
 | `accounts.csv` | Your accounts: Name, Country, Bank, Type, Currency, Note, Active (`Y`/`N`) |
 | `balances.csv` | One balance per account per month: Month (`2026-12`), Account (the exact account Name), Amount (in the account's own currency) |
 | `packages.csv` | Facial, beauty or gym packages: ID, Name, Provider, Purchase Date, Sessions, Expiry Date, Price, Currency, Status (blank or `Expired`), Note |
@@ -145,11 +147,19 @@ If the app and your edit collide, rows are merged. The app keeps your hand-added
 
 ## Part 5: Day-to-day
 
+- **Master data** (More → Master data): every card folds open and closed. Tap **Edit** on a category to get one popup with the category name, its icon, and all its subcategories. Rename in place, **✕** to remove, type a new one and **Add**. Nothing is saved until **Save**.
+  - Renaming keeps the same internal ID, so past expenses follow the new name (they are updated in `expenses.csv` too).
+  - Removing a subcategory that has expenses asks you: **move** them to another subcategory (typeable), or **archive** it. Archived items disappear from the pickers but their history stays and they can be restored from the same popup. Unused ones are simply deleted.
+  - **Delete…** on a category works the same way: move its expenses elsewhere and delete, or archive the whole category (restore from *Archived categories* on the page).
+  - There is deliberately no hidden "orphan" bucket: expenses never lose their category silently.
+- **Home → Where it went** is a donut chart (top 7 categories plus Other). Tap a slice or a row to see its subcategories.
+
 - **Theme:** Settings → Theme. Pink is the default. Lavender, Sky, Mint, Peach and Night (dark) are also there. Your choice is saved in `settings.csv` and follows you to other devices.
 - **Import from CSV:** Settings → *Import from CSV*, or the **⬆ Import CSV** button on the Expenses, Trips and FX pages. For each one:
   1. Tap **⬇ Template**, open it in Excel or Sheets, and fill in your rows below the header.
   2. Tap **⬆ Import**, choose your file, and read the preview.
-  3. Tap **Import**. Rows are **added**, nothing is replaced. Rows that already exist are skipped (you can untick that).
+  3. Tap **Import**. By default rows are **added** and rows that already exist are skipped (you can untick that). Nothing is ever deleted.
+  - **Updating existing rows:** choose **Add + update existing** at the top of the import sheet. For expenses: tap **⬇ Export current (with IDs)**, change the cells you want in Excel, and import that file. Rows are matched by the **ID** column, and only the columns present in the file are changed (a blank cell clears the field). You can also keep just `ID` plus the one column you want to change. For trips, rows are matched by **Name** (add a Start Date column if two trips share a name). FX rates always update the month/currency they name. The preview shows old → new before anything is saved.
   - Rows whose first cell starts with `#` are comments and are ignored. The template's example rows start with `#`. Delete the `#` to use one.
   - Rows with problems are skipped and listed with their row number. The reasons are also written to the Error log.
   - Unknown subcategories, currencies or payment types are still imported but flagged with a warning.
@@ -163,8 +173,8 @@ If the app and your edit collide, rows are merged. The app keeps your hand-added
   - **✓ Used today** logs a session in one tap (with Undo). **Other date…** logs a past date and a note.
   - It shows sessions left, a progress bar and days to expiry (orange when 30 days or fewer). **Mark expired** means it is totally expired: it moves to Finished, and **Reactivate** brings it back. A package also moves to Finished by itself when all sessions are used or the expiry date has passed.
   - When you add a package, **Also record the purchase as an expense** is ticked by default. It creates one expense dated the purchase day, with the price, the subcategory (guessed from the name, such as Facial or Exercise, or pick your own), your payment type and the tag `package`. Editing the price later does not change that expense.
-- **+** button (bottom right) adds an expense. Date is today and currency is your default. Pick the subcategory and the category fills itself. **Save + another** keeps the sheet open for batches.
-- **ⓘ next to Billed amount** explains the field. Leave it blank unless your statement differs.
+- **+** button (bottom right) adds an expense. Date is today and currency is your default. **Every dropdown is typeable**: tap it and start typing ("tax" lists Tax and Taxi). Subcategory matches the start of any word and shows the parent category above each group; Enter or Tab picks the highlighted one, Esc closes. Picking a subcategory fills the category. **Save + another** keeps the sheet open and keeps the currency you just used.
+- **Billed amount** follows the total and is locked. Switch on **Replace billed amount** only when your statement charged something different, then type the real figure and its currency. With the switch off, the billed columns are saved blank. **ⓘ** explains it.
 - The **SGD | IDR** toggle at the top switches every report.
 - **Dashboard → Filters** lets you exclude (or include only) categories, subcategories and tags. The filter is remembered. Tip: exclude *Saving* to see pure spending. You can also switch the amounts to *Billed*.
 - **FX rates:** update the current rates when you like. At the start of each month, use **Log month-end rates**, pick last month, and save. That freezes last month's numbers.
@@ -173,12 +183,24 @@ If the app and your edit collide, rows are merged. The app keeps your hand-added
 ## Updating the app later
 Upload the new files to GitHub. Open the app **twice** to pick up the new version (it opens the cached copy first, then refreshes in the background).
 
-## What is not built yet
-The trip calendar with per-trip budgets and expense totals is Phase 3. The Trips page is a list with a countdown for now. Accounts that count as debt (credit cards, loans) are not supported yet, so every account adds to your total.
+## Trips, budgets and the calendar (Phase 3)
+- **Trips** page: switch between **List** and **Calendar**. Tap a trip (or its bar in the calendar, or the Home countdown card) to open its detail: budget progress, spent, by category, per day, and the latest expenses.
+- **Budget** is optional. Set an amount and currency when adding/editing a trip. It is converted to your reporting currency (SGD/IDR toggle) using the rate for the month the trip starts, and compared with spending in that currency. Close to or over budget is flagged with a warning icon and text, not colour alone.
+- **Which expenses count toward a trip:** an expense counts if it is tagged with the trip's **Tag**, or, with no matching tag, if its date falls within the trip dates. The tag wins: a tagged expense counts even if dated outside the trip (for flights booked early). If two trips share a tag, the one containing the date is used. If trip dates overlap, the later-starting trip gets untagged expenses. This is a rule I chose; tell me if you want a different one.
+- Existing 4-column trips.csv files still open fine; the new columns are added on the next save. Import template and update mode (matched by Name) include Budget, Budget Currency and Tag.
 
-## Known limits
-- The Drive sync was tested against a simulated Drive, not your real account. Your first real connect is the first real test. If it fails, the status chip turns red and the reason is in the Error log.
-- While the Google app is in Testing mode you will need to tap **Reconnect** about once a week. Publishing avoids that (see Part 2b).
-- Reporting currency is SGD or IDR only, as you asked.
-- Phase 2 (Assets, Packages) has only been tested on made-up data and a simulated Drive, the same as Phase 1.
-- If your browser clears site data, the local copy is lost. Drive keeps the master copy, so nothing is lost once synced. Check that the chip says ✓ Synced before clearing anything.
+## Phone: install, offline, shortcuts
+- **Install on Android:** open the site in Chrome, menu (⋮) → *Install app* (or *Add to Home screen*). It then opens full screen like an app.
+- **Offline:** open the app once while online. After that it starts without internet, keeps a copy of your data on the phone, and uploads changes by itself when you are back online. The app also asks the browser to keep that copy from being cleared when storage runs low (the browser may decline).
+- **Home-screen widgets are not possible** for a web app. Instead, long-press the app icon for shortcuts: *Add expense*, *Trips*, *Expenses*. On most Android launchers you can drag a shortcut onto the home screen. If the shortcuts are missing after an update, remove and re-install the app once.
+
+## App lock (optional)
+Settings → **App lock** → switch on and choose a PIN or passcode (at least 4 characters).
+- **On/off and the timing** (as soon as you leave, or after 1/5/15/30 minutes) are saved in settings.csv, so they follow you to your other devices.
+- **The PIN is per device** and is stored on that device only (as a salted hash), never uploaded. The first time you open the app on another device after turning the lock on, it asks you to set that device's PIN.
+- It also locks when the app is opened fresh, after the idle time, or when you tap **Lock now**. After 5 wrong tries it makes you wait (30 s, growing to 5 min).
+- **Forgot PIN?** clears that device's local copy and signs it out of Drive; your Drive data is untouched, and you reconnect to restore it. Changes from that device not yet synced are lost.
+- **Limits, please read:** this is a screen lock against casual snooping, not encryption. Someone with technical access to the unlocked device or its browser data can still read the data, a short PIN can be guessed offline by someone who copies the device's stored hash, and the CSV files in Drive stay plain on purpose. If your Google account is signed in on that browser, "Forgot PIN?" followed by reconnecting to Drive gets back in, so protect the device with its own screen lock and your Google account with 2-step verification.
+
+## What is not built yet
+Accounts that count as debt (credit cards, loans) are not supported yet, so every account adds to your total.
