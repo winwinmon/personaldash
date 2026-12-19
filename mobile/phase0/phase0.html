@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Phase 0 checks</title>
+<style>
+:root{--bg:#fff3ff;--card:#fff;--ink:#2b1630;--mut:#86708b;--line:#f1d2f0;--acc:#b0179e;--ok:#15803d;--bad:#d0243a;--warn:#b45309}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif;padding:16px;max-width:560px;margin:auto}
+h1{font-size:20px;margin:4px 0 2px}p.s{color:var(--mut);margin:0 0 12px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:10px 0}
+.row{display:flex;gap:10px;align-items:flex-start}.ic{font-size:20px;width:26px;flex:none}.t{font-weight:600}.d{color:var(--mut);font-size:13px;white-space:pre-wrap;word-break:break-word}
+button{padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:600;color:var(--ink);margin:4px 6px 0 0;font-size:14px}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc)}button.w{color:var(--warn);border-color:var(--warn)}button:disabled{opacity:.5}
+select{padding:9px;border-radius:10px;border:1px solid var(--line);background:#fff;max-width:100%}
+.stop{background:#fff0f1;border-color:var(--bad)}pre{white-space:pre-wrap;word-break:break-word;font-size:12px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px}
+a{color:var(--acc)}
+</style></head><body>
+<h1>Phase 0 checks</h1><p class="s">These tests read your PersonalDashboard folder in Google Drive. Nothing is created or deleted, and the one write test sends back a file's own identical contents. <a href="index.html">Back</a></p>
+<div class="card"><button class="p" id="runAll">▶ Run checks 1–7</button><button id="copy">📋 Copy report</button><div class="d" id="note" style="margin-top:6px"></div></div>
+<div id="list"></div>
+<div class="card"><div class="t">Write tests (change nothing)</div><div class="d">Pick a file. The app downloads it and uploads exactly the same bytes. A pass means the file's checksum is unchanged afterwards.</div>
+<select id="wfile"></select><br><button class="w" id="w8">8 · Write round-trip</button><button class="w" id="w9">9 · Conditional write (If-Match)</button></div>
+<div class="card"><div class="t">Offline test (check 2)</div><div class="d">Turn on airplane mode, close this app completely from the recent-apps list, open it again. If this page and the PersonalDash app open, the bundled files work without internet.</div></div>
+<pre id="log"></pre>
+<script src="phase0.js"></script></body></html>

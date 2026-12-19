@@ -1,0 +1,7 @@
+{
+  "appId": "com.personaldash.app",
+  "appName": "PersonalDash",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": false }
+}

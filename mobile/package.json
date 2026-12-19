@@ -1,0 +1,17 @@
+{
+  "name": "personaldash-mobile",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Capacitor shell for PersonalDash (Android). The web app itself lives in the repo root.",
+  "scripts": {
+    "prepare-www": "node scripts/prepare-www.js",
+    "sync": "node scripts/prepare-www.js && cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/core": "7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.6.11"
+  }
+}
