@@ -63,7 +63,9 @@ const AUTH = { token: null, exp: 0, tc: null, pending: null };
 const SESSION = [];     // in-memory activity (info/warn/error), newest first
 const DEVICE = (() => { let d = LS.get('device'); if (!d) { d = (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Phone' : 'PC') + '-' + Math.random().toString(36).slice(2, 6); LS.set('device', d); } return d; })();
 const cfgClientId = () => ((window.PERSONALDASH_CONFIG && window.PERSONALDASH_CONFIG.clientId) || '').trim();
-const clientId = () => (cfgClientId() || LS.get('clientId') || '').trim();
+// Inside the Android app (Capacitor) Google access comes from a native plugin, so no web Client ID is needed there.
+const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+const clientId = () => NATIVE ? 'native' : (cfgClientId() || LS.get('clientId') || '').trim();
 
 function defaultFilter() { return { basis: 'total', cat: { mode: 'exclude', sel: [] }, sub: { mode: 'exclude', sel: [] }, tag: { mode: 'exclude', sel: [] } }; }
 try { UI.filter = Object.assign(defaultFilter(), JSON.parse(LS.get('filter') || '{}')); } catch (e) { UI.filter = defaultFilter(); }
@@ -263,8 +265,28 @@ function requestToken(prompt) {
   }).finally(() => { AUTH.pending = null; });
   return AUTH.pending;
 }
+function nativePlugin() {
+  const C = window.Capacitor; if (!C) return null;
+  try { if (typeof C.registerPlugin === 'function') { const p = C.registerPlugin('DriveAuth'); if (p) return p; } } catch (e) {}
+  if (C.Plugins && C.Plugins.DriveAuth) return C.Plugins.DriveAuth;
+  if (typeof C.nativePromise === 'function') return { authorize: o => C.nativePromise('DriveAuth', 'authorize', o || {}) };
+  return null;
+}
+// Android: a fresh Drive token comes from Google Play services without any popup. It is asked for silently whenever one is
+// needed (every ~hour, or after a restart); Google's own screen only appears when a person taps Connect/Reconnect/the chip.
+async function nativeToken(interactive) {
+  const P = nativePlugin(); if (!P) { const e = new Error('The Android sign-in component is missing from this build.'); e.needAuth = true; throw e; }
+  let r = null;
+  try { r = await P.authorize({ interactive: false }); } catch (e) { r = { status: 'error', message: e.message }; }
+  if (r.status !== 'ok' && interactive) {
+    try { r = await P.authorize({ interactive: true }); } catch (e) { const er = new Error('Google sign-in: ' + (e.message || 'cancelled')); er.needAuth = true; throw er; }
+  }
+  if (r.status === 'ok' && r.accessToken) { AUTH.token = r.accessToken; AUTH.exp = Date.now() + 50 * 60 * 1000; LS.set('signedIn', '1'); return AUTH.token; }
+  const e = new Error('Google sign-in needed. Tap the status chip (🔑 Reconnect) to sync again. Your changes are safe on this device.'); e.needAuth = true; e.silent = true; throw e;
+}
 async function getToken(interactive) {
   if (AUTH.token && Date.now() < AUTH.exp) return AUTH.token;
+  if (NATIVE) return nativeToken(interactive);
   // Google opens a popup for every new token, and browsers block popups that are not caused by a tap/click.
   // So only a click (Connect / Reconnect / Sync now / the status chip) may ask; everything else waits quietly.
   if (!interactive) { const e = new Error('Google sign-in expired. Tap the status chip (🔑 Reconnect) to sync again. Your changes are safe on this device.'); e.needAuth = true; e.silent = true; throw e; }
@@ -706,8 +728,9 @@ function settingsPage() {
     '<small>On or off and the timing are saved in settings.csv and follow you to your other devices. The PIN is set separately on each device and never leaves it. This is a screen lock for casual snooping, not encryption: your data is still readable by someone with technical access to this device, and your CSV files in Drive are unchanged.</small>');
   h += card('Import from CSV', '<small>Add new rows, or (your choice, with a preview first) update rows that already exist. Nothing is ever deleted.</small>' + [['expenses', '🧾', 'Expenses'], ['trips', '✈️', 'Trips'], ['fx', '💱', 'FX rates']].map(([k, ic, l]) => '<div class="row"><span class="mid"><b>' + ic + ' ' + l + '</b></span><button class="btn" data-a="dlTpl" data-kind="' + k + '">Template</button><button class="btn pri" data-a="openImport" data-kind="' + k + '">Import</button></div>').join(''));
   h += card('Google Drive', '<div>' + (connected ? '✅ Connected' + (LS.get('email') ? ' as <b>' + esc(LS.get('email')) + '</b>' : '') : '☁ Not connected') + '</div><small>Folder: <b>' + FOLDER_NAME + '</b> in My Drive · ' + (SYNC.last ? 'last sync ' + ago(SYNC.last) : 'not synced yet') + (SYNC.msg ? ' · <span class="bad">' + esc(SYNC.msg) + '</span>' : '') + '</small>' +
-    (cfgClientId() ? '' : '<label class="f">OAuth Client ID</label><input type="text" id="cid" value="' + esc(LS.get('clientId') || '') + '" placeholder="xxxx.apps.googleusercontent.com"><small>Easier: put it in config.js once so every device has it, and this field disappears.</small>') +
+    (cfgClientId() || NATIVE ? '' : '<label class="f">OAuth Client ID</label><input type="text" id="cid" value="' + esc(LS.get('clientId') || '') + '" placeholder="xxxx.apps.googleusercontent.com"><small>Easier: put it in config.js once so every device has it, and this field disappears.</small>') +
     '<div class="btnrow"><button class="btn pri" data-a="connect">' + (connected ? 'Reconnect' : 'Connect to Drive') + '</button><button class="btn" data-a="syncNow">Sync now</button>' + (connected ? '<button class="btn dan" data-a="disconnect">Disconnect</button>' : '') + '</div>');
+  if (NATIVE) h += card('Android app', '<small>This is the Android build. Your data is stored on this phone and syncs with the same Drive folder as the website. Google access comes from Google Play services, so there is no sign-in popup.</small><div class="btnrow"><button class="btn" data-a="phase0">Phase 0 checks</button></div>');
   h += card('Dashboard widgets', all.map((k, i) => '<div class="tick"><input type="checkbox" data-change="widget" data-k="' + k + '"' + (D.widgets.includes(k) ? ' checked' : '') + '><span style="flex:1">' + WIDGETS[k] + '</span>' + (D.widgets.includes(k) ? '<button data-a="widgetUp" data-k="' + k + '" aria-label="Move up">↑</button><button data-a="widgetDown" data-k="' + k + '" aria-label="Move down">↓</button>' : '') + '</div>').join(''));
   h += card('This device', '<small>App version: <b>' + APP_VERSION + '</b> · Device name in the error log: <b>' + esc(DEVICE) + '</b></small><div class="btnrow">' +
     '<button class="btn" data-a="dl" data-n="expenses">⬇ expenses.csv</button><button class="btn" data-a="dl" data-n="fx_history">⬇ fx_history.csv</button><button class="btn" data-a="updateApp">⟳ Update app now</button><button class="btn" data-a="resetLocal">Reset local cache</button></div><small>Reset clears this device\'s copy and reloads from Drive. Anything not yet synced is lost, so check the status chip first.</small>');
@@ -1252,6 +1275,7 @@ function applyImport() {
 /* ---------------- actions ---------------- */
 const ACTIONS = {
   closeSheet: () => closeSheet(),
+  phase0: () => { location.href = 'phase0.html'; },
   ovClick: (t, e) => { if (e.target === t) closeSheet(); },
   addExp: () => openExpense(null),
   editExp: t => { const r = S.expenses.tbl.rows[Number(t.dataset.i)]; if (r) openExpense(r); },
@@ -1562,7 +1586,7 @@ async function boot() {
   render();
   if (deepAdd && ACTIONS.addExp) ACTIONS.addExp();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => {}); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); }); }).catch(e => log('warn', 'pwa', 'Offline mode (service worker) unavailable: ' + e.message));
+  if (!NATIVE && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => {}); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); }); }).catch(e => log('warn', 'pwa', 'Offline mode (service worker) unavailable: ' + e.message));
   if ('serviceWorker' in navigator && navigator.serviceWorker.controller) { let reloaded = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded) return; reloaded = true; if (!sheetOpen() && !LOCK.locked) { toast('Updated to the latest version'); setTimeout(() => location.reload(), 600); } }); }
   window.addEventListener('online', () => syncAll({ force: true }));
   window.addEventListener('offline', () => setSync('offline'));
@@ -1583,6 +1607,6 @@ async function boot() {
   else if (!LS.get('signedIn')) setSync('local');
   else syncAll();
 }
-window.PersonalDash = { S, D, UI, SYNC, LOCK, ACTIONS, log, derive, render, boot, go, previewImport, openImport, applyImport };   // handy for debugging in the browser console
+window.PersonalDash = { S, D, UI, SYNC, LOCK, AUTH, syncAll, ACTIONS, log, derive, render, boot, go, previewImport, openImport, applyImport };   // handy for debugging in the browser console
 boot().catch(e => { document.body.insertAdjacentHTML('afterbegin', '<pre style="color:#b91c1c;padding:12px">PersonalDash failed to start: ' + esc(e.stack || e.message) + '</pre>'); });
 })();

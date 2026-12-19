@@ -56,10 +56,10 @@
   async function c1() {
     set(1, 'run');
     try {
-      const a = await fetch('app.js'), b = await fetch('core.js'), h = await fetch('app.html');
+      const a = await fetch('app.js'), b = await fetch('core.js'), h = await fetch('index.html');
       if (!a.ok || !b.ok || !h.ok) throw new Error('app files missing from the package');
       const sa = (await a.text()).length, sb = (await b.text()).length;
-      set(1, 'ok', 'app.js ' + Math.round(sa / 1024) + ' KB, core.js ' + Math.round(sb / 1024) + ' KB and app.html were read from inside the APK. Open the app from the first page to confirm it starts.');
+      set(1, 'ok', 'app.js ' + Math.round(sa / 1024) + ' KB, core.js ' + Math.round(sb / 1024) + ' KB and index.html were read from inside the APK.');
     } catch (e) { set(1, 'fail', errMsg(e)); }
   }
   function c2() {
