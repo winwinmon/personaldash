@@ -6,7 +6,20 @@
   const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
   const FOLDER_NAME = 'PersonalDashboard';
   const $ = s => document.querySelector(s);
-  const DA = window.Capacitor && Capacitor.registerPlugin ? Capacitor.registerPlugin('DriveAuth') : null;
+  // A page without a bundler may not have Capacitor.registerPlugin, so try the three ways the bridge exposes plugins.
+  function getPlugin() {
+    const C = window.Capacitor; if (!C) return null;
+    try { if (typeof C.registerPlugin === 'function') { const p = C.registerPlugin('DriveAuth'); if (p) return p; } } catch (e) {}
+    if (C.Plugins && C.Plugins.DriveAuth) return C.Plugins.DriveAuth;
+    if (typeof C.nativePromise === 'function') return { authorize: o => C.nativePromise('DriveAuth', 'authorize', o || {}), info: () => C.nativePromise('DriveAuth', 'info', {}) };
+    return null;
+  }
+  let DA = null;
+  function diag() {
+    const C = window.Capacitor; if (!C) return 'window.Capacitor does not exist: this page is not running inside the app (or the app bridge did not load).';
+    let names = ''; try { names = (C.PluginHeaders || []).map(h => h.name).join(', '); } catch (e) {}
+    return 'platform=' + (C.getPlatform ? C.getPlatform() : '?') + ', native=' + (C.isNativePlatform ? C.isNativePlatform() : '?') + '\nregisterPlugin=' + typeof C.registerPlugin + ', Plugins=' + typeof C.Plugins + ', nativePromise=' + typeof C.nativePromise + '\nnative plugins the app reports: ' + (names || '(none listed)') + '\norigin=' + location.origin;
+  }
   const TITLES = {
     1: 'Existing JavaScript app is packaged in the APK', 2: 'Runs from local files', 3: 'Native identity (package, signing key, Google Play services)',
     4: 'Native Google authorization (Drive access)', 5: 'Silent re-authorization (no screen) for later background use',
@@ -59,7 +72,7 @@
       const i = await DA.info();
       const gms = /^available/.test(i.playServices);
       set(3, gms ? 'ok' : 'fail', 'Package: ' + i.package + '\nSigning SHA-1: ' + i.sha1 + '\nGoogle Play services: ' + i.playServices + '\nDevice: ' + i.device + ' (Android API ' + i.sdk + ')' + (gms ? '' : '\nWithout Google Play services the native sign-in cannot work on this phone.'));
-    } catch (e) { set(3, 'fail', errMsg(e)); }
+    } catch (e) { set(3, 'fail', errMsg(e) + '\n' + diag()); }
   }
   async function c4() {
     set(4, 'run', 'A Google screen may open. Choose your account and allow access to files this app creates or opens.');
@@ -130,8 +143,9 @@
   async function runAll() {
     $('#runAll').disabled = true; STOP = ''; $('#log').textContent = '';
     try {
-      if (!DA) { set(3, 'fail', 'The native DriveAuth plugin is not present. This page must run inside the Android app.'); return; }
-      await c1(); c2(); await c3(); await c4(); await c5(); await c6(); await c7();
+      DA = getPlugin(); await c1(); c2();
+      if (!DA) { set(3, 'fail', 'The native DriveAuth plugin is not reachable.\n' + diag()); return; }
+      await c3(); await c4(); await c5(); await c6(); await c7();
       $('#note').textContent = 'Done. Now try 8 and 9 below, then copy the report.';
     } catch (e) { log('stopped: ' + errMsg(e)); $('#note').textContent = 'Stopped early. See the failed card.'; }
     $('#runAll').disabled = false;
