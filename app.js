@@ -3,6 +3,7 @@
 'use strict';
 const { FILES } = Core;
 const FOLDER_NAME = 'PersonalDashboard';
+const APP_VERSION = 'v7';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -264,7 +265,10 @@ function requestToken(prompt) {
 }
 async function getToken(interactive) {
   if (AUTH.token && Date.now() < AUTH.exp) return AUTH.token;
-  return requestToken(interactive && !LS.get('signedIn') ? 'select_account' : '');
+  // Google opens a popup for every new token, and browsers block popups that are not caused by a tap/click.
+  // So only a click (Connect / Reconnect / Sync now / the status chip) may ask; everything else waits quietly.
+  if (!interactive) { const e = new Error('Google sign-in expired. Tap the status chip (🔑 Reconnect) to sync again. Your changes are safe on this device.'); e.needAuth = true; e.silent = true; throw e; }
+  return requestToken(!LS.get('signedIn') ? 'select_account' : '');
 }
 async function gfetch(url, opts, tries) {
   opts = opts || {}; tries = tries === undefined ? 2 : tries;
@@ -360,7 +364,7 @@ async function syncAll(opts) {
     setSync(pendingCount() ? 'pending' : 'synced');
   } catch (e) {
     if (e.offline || !navigator.onLine) { setSync('offline'); logOnce('warn', 'sync', 'Sync postponed: offline. Changes are kept on this device and will upload automatically.', e.message); issueSeen.delete('Sync postponed: offline. Changes are kept on this device and will upload automatically.'); }
-    else if (e.needAuth) { setSync('auth', e.message); log('warn', 'auth', 'Google sign-in needed again: ' + e.message); }
+    else if (e.needAuth) { setSync('auth', e.message); if (!e.silent) log('warn', 'auth', 'Google sign-in needed again: ' + e.message); }
     else { setSync('error', e.message); log('error', 'sync', 'Sync failed: ' + e.message, e.stack); }
   } finally {
     SYNC.running = false;
@@ -705,8 +709,8 @@ function settingsPage() {
     (cfgClientId() ? '' : '<label class="f">OAuth Client ID</label><input type="text" id="cid" value="' + esc(LS.get('clientId') || '') + '" placeholder="xxxx.apps.googleusercontent.com"><small>Easier: put it in config.js once so every device has it, and this field disappears.</small>') +
     '<div class="btnrow"><button class="btn pri" data-a="connect">' + (connected ? 'Reconnect' : 'Connect to Drive') + '</button><button class="btn" data-a="syncNow">Sync now</button>' + (connected ? '<button class="btn dan" data-a="disconnect">Disconnect</button>' : '') + '</div>');
   h += card('Dashboard widgets', all.map((k, i) => '<div class="tick"><input type="checkbox" data-change="widget" data-k="' + k + '"' + (D.widgets.includes(k) ? ' checked' : '') + '><span style="flex:1">' + WIDGETS[k] + '</span>' + (D.widgets.includes(k) ? '<button data-a="widgetUp" data-k="' + k + '" aria-label="Move up">↑</button><button data-a="widgetDown" data-k="' + k + '" aria-label="Move down">↓</button>' : '') + '</div>').join(''));
-  h += card('This device', '<small>Device name in the error log: <b>' + esc(DEVICE) + '</b></small><div class="btnrow">' +
-    '<button class="btn" data-a="dl" data-n="expenses">⬇ expenses.csv</button><button class="btn" data-a="dl" data-n="fx_history">⬇ fx_history.csv</button><button class="btn" data-a="resetLocal">Reset local cache</button></div><small>Reset clears this device\'s copy and reloads from Drive. Anything not yet synced is lost, so check the status chip first.</small>');
+  h += card('This device', '<small>App version: <b>' + APP_VERSION + '</b> · Device name in the error log: <b>' + esc(DEVICE) + '</b></small><div class="btnrow">' +
+    '<button class="btn" data-a="dl" data-n="expenses">⬇ expenses.csv</button><button class="btn" data-a="dl" data-n="fx_history">⬇ fx_history.csv</button><button class="btn" data-a="updateApp">⟳ Update app now</button><button class="btn" data-a="resetLocal">Reset local cache</button></div><small>Reset clears this device\'s copy and reloads from Drive. Anything not yet synced is lost, so check the status chip first.</small>');
   return h;
 }
 
@@ -1303,7 +1307,7 @@ const ACTIONS = {
   dlTpl: t => { const k = t.dataset.kind; download(Core.IMPORT[k].file, Core.templateText(k)); },
   impConfirm: () => { const u = impUsable().filter(i => i.action === 'update').length, n = applyImport(); closeSheet(); if (n) toast(u ? 'Added ' + (n - u) + ', updated ' + u + ' ✓' : 'Imported ' + n + ' row' + (n === 1 ? '' : 's') + ' ✓'); },
   impMode: t => { IMP.mode = t.dataset.v; impModeHelp(); if (IMP.text != null) previewImport(IMP.kind, IMP.text, IMP.file); },
-  syncChip: () => { if (SYNC.state === 'local') go('settings'); else syncAll({ interactive: SYNC.state === 'auth', force: true }); },
+  syncChip: () => { if (SYNC.state === 'local') go('settings'); else syncAll({ interactive: true, force: true }); },
   monthPrev: () => { UI.ym = Core.addMonths(UI.ym, -1); renderPage(); },
   monthNext: () => { UI.ym = Core.addMonths(UI.ym, 1); renderPage(); },
   monthNow: () => { UI.ym = D.nowYM; renderPage(); },
@@ -1397,7 +1401,7 @@ const ACTIONS = {
   },
   widgetUp: t => moveWidget(t.dataset.k, -1), widgetDown: t => moveWidget(t.dataset.k, 1),
   connect: () => { const v = $('#cid') ? $('#cid').value.trim() : (LS.get('clientId') || ''); if (v !== (LS.get('clientId') || '')) { if (v) LS.set('clientId', v); else LS.del('clientId'); AUTH.tc = null; } connectDrive(); },
-  syncNow: () => syncAll({ interactive: SYNC.state === 'auth', force: true }),
+  syncNow: () => syncAll({ interactive: true, force: true }),
   disconnect: () => { if (confirm('Disconnect from Google Drive? Data stays on this device and in Drive.')) disconnectDrive(); },
   dl: t => { const n = t.dataset.n; download(FILES[n].file, textOf(n)); },
   lockNow: () => lockNow(),
@@ -1427,6 +1431,10 @@ const ACTIONS = {
     if (kind === 'enable') { setSet('lock', 'on'); if (!S.settings.tbl.rows.some(r => r['Key'] === 'lock_minutes')) setSet('lock_minutes', '5'); LOCK.last = Date.now(); }
     if (kind === 'disable') { setSet('lock', 'off'); LS.del('lockHash'); LS.del('lockSalt'); }
     closeSheet(); render(); toast(kind === 'enable' ? 'App lock is on' : kind === 'disable' ? 'App lock is off' : 'PIN changed');
+  },
+  updateApp: async () => {
+    try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) {}
+    toast('Reloading the latest version…'); setTimeout(() => location.reload(), 500);   // your data is not touched
   },
   resetLocal: async () => {
     if (pendingCount() && !confirm(pendingCount() + ' file(s) have changes not yet synced. They will be LOST. Continue?')) return;
@@ -1486,7 +1494,6 @@ document.addEventListener('submit', e => { e.preventDefault(); if (e.target.data
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.enter && ACTIONS[e.target.dataset.enter]) { e.preventDefault(); ACTIONS[e.target.dataset.enter](e.target, e); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented && sheetOpen()) closeSheet(); });
 document.addEventListener('toggle', e => { const d = e.target; if (d.tagName === 'DETAILS' && d.dataset.k) { if (d.open) UI.open.add(d.dataset.k); else UI.open.delete(d.dataset.k); } }, true);
-document.addEventListener('pointerdown', () => { if (SYNC.state === 'auth' && clientId() && LS.get('signedIn') && !SYNC.running && Date.now() - (SYNC.lastTry || 0) > 120000) { SYNC.lastTry = Date.now(); syncAll({ interactive: true }); } }, { passive: true });
 
 /* ---------------- app lock ---------------- */
 // A screen lock: the on/off choice and timing live in settings.csv (synced); the PIN hash stays on each device.
@@ -1555,7 +1562,8 @@ async function boot() {
   render();
   if (deepAdd && ACTIONS.addExp) ACTIONS.addExp();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(e => log('warn', 'pwa', 'Offline mode (service worker) unavailable: ' + e.message));
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => { reg.update().catch(() => {}); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); }); }).catch(e => log('warn', 'pwa', 'Offline mode (service worker) unavailable: ' + e.message));
+  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) { let reloaded = false; navigator.serviceWorker.addEventListener('controllerchange', () => { if (reloaded) return; reloaded = true; if (!sheetOpen() && !LOCK.locked) { toast('Updated to the latest version'); setTimeout(() => location.reload(), 600); } }); }
   window.addEventListener('online', () => syncAll({ force: true }));
   window.addEventListener('offline', () => setSync('offline'));
   window.addEventListener('pagehide', flushAll);

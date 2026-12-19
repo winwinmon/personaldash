@@ -181,7 +181,11 @@ If the app and your edit collide, rows are merged. The app keeps your hand-added
 - **Error log:** the red dot on the log icon means a new error. Warnings and errors from all devices end up in `error_log.csv` in Drive. If something looks wrong, open **Error log → Copy** and paste it to me.
 
 ## Updating the app later
-Upload the new files to GitHub. Open the app **twice** to pick up the new version (it opens the cached copy first, then refreshes in the background).
+Upload the new files to GitHub (wait a minute for GitHub Pages to publish). From this version on, the app checks for a new version every time it opens or comes back to the foreground, and reloads itself with a short "Updated to the latest version" message. You no longer clear the cache.
+
+**Getting unstuck once (older versions only):** if your phone still shows an old version after uploading, the old version cannot update itself. Open the app, wait about 10 seconds, fully close it and open it again. If it is still old, do this once: Chrome → ⋮ → Settings → Site settings → All sites → your site → *Clear & reset*, then open the site again (your data is safe in Drive; anything not yet synced from that phone would be lost, so check the sync chip first). Remove and re-install the home-screen app afterwards if it still looks old.
+
+**Sign-in popups:** Google opens a popup for every sign-in, and phones block popups that no tap caused. So the app now asks only when you tap: Connect, Reconnect, Sync now, or the status chip. Google's sign-in lasts about an hour. After that the chip shows 🔑 Reconnect and your changes wait safely on the device; tap the chip to sync again.
 
 ## Trips, budgets and the calendar (Phase 3)
 - **Trips** page: switch between **List** and **Calendar**. Tap a trip (or its bar in the calendar, or the Home countdown card) to open its detail: budget progress, spent, by category, per day, and the latest expenses.
