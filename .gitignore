@@ -1,0 +1,7 @@
+node_modules/
+mobile/www/
+mobile/android/app/src/main/assets/public/
+mobile/android/**/build/
+mobile/android/.gradle/
+*.keystore
+*.apk

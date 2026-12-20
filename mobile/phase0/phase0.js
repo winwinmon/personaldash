@@ -56,7 +56,7 @@
   async function c1() {
     set(1, 'run');
     try {
-      const a = await fetch('app.js'), b = await fetch('core.js'), h = await fetch('index.html');
+      const a = await fetch('js/app.js'), b = await fetch('js/core.js'), h = await fetch('index.html');
       if (!a.ok || !b.ok || !h.ok) throw new Error('app files missing from the package');
       const sa = (await a.text()).length, sb = (await b.text()).length;
       set(1, 'ok', 'app.js ' + Math.round(sa / 1024) + ' KB, core.js ' + Math.round(sb / 1024) + ' KB and index.html were read from inside the APK.');

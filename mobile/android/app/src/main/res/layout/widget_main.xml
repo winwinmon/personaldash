@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/w_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="PersonalDash"
+        android:textColor="#1d4ed8"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/w_add"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_alignParentRight="true"
+        android:background="@drawable/widget_btn"
+        android:gravity="center"
+        android:text="+"
+        android:textColor="#ffffff"
+        android:textSize="24sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/w_main"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/w_title"
+        android:layout_toLeftOf="@id/w_add"
+        android:singleLine="true"
+        android:textColor="#0f2a44"
+        android:textSize="24sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/w_sub"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/w_main"
+        android:singleLine="true"
+        android:textColor="#475569"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/w_trip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/w_sub"
+        android:layout_marginTop="6dp"
+        android:singleLine="true"
+        android:textColor="#0f2a44"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/w_due"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/w_trip"
+        android:singleLine="true"
+        android:textColor="#b45309"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/w_foot"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:singleLine="true"
+        android:textColor="#64748b"
+        android:textSize="10sp" />
+</RelativeLayout>

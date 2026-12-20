@@ -299,17 +299,19 @@ Core.tripStats = function (t, items) {
 /* ---------------- files + seed data ---------------- */
 Core.FILES = {
   settings:      { file: 'settings.csv',      cols: ['Key', 'Value'],                    key: r => r['Key'] },
-  categories:    { file: 'categories.csv',    cols: ['Category ID', 'Category', 'Subcategory ID', 'Subcategory', 'Icon', 'Active'], key: r => r['Subcategory ID'] || (r['Subcategory'] || '').toLowerCase() },
+  categories:    { file: 'categories.csv',    cols: ['Category ID', 'Category', 'Subcategory ID', 'Subcategory', 'Icon', 'Active', 'Flow'], key: r => r['Subcategory ID'] || (r['Subcategory'] || '').toLowerCase() },
   currencies:    { file: 'currencies.csv',    cols: ['Currency', 'Default'],             key: r => (r['Currency'] || '').toUpperCase() },
-  payment_types: { file: 'payment_types.csv', cols: ['Payment Type'],                    key: r => (r['Payment Type'] || '').toLowerCase() },
+  payment_types: { file: 'payment_types.csv', cols: ['Payment Type', 'Account', 'Type'],                    key: r => (r['Payment Type'] || '').toLowerCase() },
   fx_current:    { file: 'fx_current.csv',    cols: ['Currency', 'Rate to IDR'],         key: r => (r['Currency'] || '').toUpperCase() },
   fx_history:    { file: 'fx_history.csv',    cols: ['Date', 'Currency', 'Rate to IDR'], key: r => (r['Date'] || '') + '|' + (r['Currency'] || '').toUpperCase() },
-  accounts:      { file: 'accounts.csv',      cols: ['Name', 'Country', 'Bank', 'Type', 'Currency', 'Note', 'Active'], key: r => (r['Name'] || '').toLowerCase() },
+  accounts:      { file: 'accounts.csv',      cols: ['Name', 'Country', 'Bank', 'Type', 'Currency', 'Note', 'Active', 'Kind', 'Monthly In', 'Owner'], key: r => (r['Name'] || '').toLowerCase() },
   balances:      { file: 'balances.csv',      cols: ['Month', 'Account', 'Amount'],      key: r => (Core.parseMonth(r['Month']) || r['Month'] || '') + '|' + (r['Account'] || '').toLowerCase() },
   packages:      { file: 'packages.csv',      cols: ['ID', 'Name', 'Provider', 'Purchase Date', 'Sessions', 'Expiry Date', 'Price', 'Currency', 'Status', 'Note'], key: r => r['ID'] },
+  installments:  { file: 'installments.csv',  cols: ['ID', 'Name', 'Total', 'Currency', 'Parts', 'Mode', 'Day', 'Start Date', 'Subcategory', 'Payment Type', 'Package ID', 'Note'], key: r => r['ID'] },
+  installment_items: { file: 'installment_items.csv', cols: ['Plan ID', 'Part', 'Due Date', 'Amount', 'Status', 'Paid Date', 'Expense ID'], key: r => (r['Plan ID'] || '') + '|' + (r['Part'] || '') },
   package_usage: { file: 'package_usage.csv', cols: ['Date', 'Package', 'Note'],         key: null },
   trips:         { file: 'trips.csv',         cols: ['Name', 'Start Date', 'End Date', 'Note', 'Budget', 'Budget Currency', 'Tag'], key: null },
-  expenses:      { file: 'expenses.csv',      cols: ['Date', 'Category', 'Subcategory', 'Currency', 'Amount', 'Billed Amount', 'Billed Currency', 'Payment Type', 'Channel', 'Note', 'Tag', 'ID'], key: null },
+  expenses:      { file: 'expenses.csv',      cols: ['Date', 'Category', 'Subcategory', 'Currency', 'Amount', 'Billed Amount', 'Billed Currency', 'Payment Type', 'Channel', 'Note', 'Tag', 'ID', 'Paid By', 'Split'], key: null },
   error_log:     { file: 'error_log.csv',     cols: ['Timestamp', 'Device', 'Level', 'Area', 'Message', 'Detail'], key: null }
 };
 
@@ -328,7 +330,8 @@ Core.DEFAULTS = {
     ['Saving', '🏦', ['Endowment', 'Wedding', 'Emergency Fund', 'Investment']],
     ['Shopping', '🛍️', ['Clothing', 'Electronics', 'Household', 'Misc Shopping', 'Accessory', 'Shoes']],
     ['Transportation', '🚇', ['Bus/MRT', 'Taxi', 'Motorbike']],
-    ['Travel', '✈️', ['Flight', 'Cruise', 'Hotel', 'Travel Expenses', 'Ferry']]
+    ['Travel', '✈️', ['Flight', 'Cruise', 'Hotel', 'Travel Expenses', 'Ferry']],
+    ['Income', '💰', ['Salary', 'Pocket money', 'Sales', 'Bonus', 'Interest and dividends', 'Refund', 'Gift received', 'Other income'], 'Debit'],
   ],
   currencies: ['IDR', 'SGD', 'MYR', 'THB', 'CNY', 'KRW', 'HKD'],
   defaultCurrency: 'SGD',
@@ -340,13 +343,52 @@ Core.DEFAULTS = {
     ['2025-07-31', 'SGD', 12669.44], ['2025-07-31', 'THB', 501.83], ['2025-07-31', 'MYR', 3852.46], ['2025-07-31', 'CNY', 2284.50]
   ]
 };
+/* Kinds of payment type and account, used for suggestions and grouping. Names are free text in the CSV; these are only defaults. */
+Core.PAY_TYPES = ['Cash', 'Debit card', 'Credit card', 'E-wallet', 'Bank transfer', 'Other'];
+Core.ACCOUNT_TYPES = ['Cash', 'Savings', 'Current / Debit', 'E-wallet', 'Fixed deposit', 'Investment', 'Credit card', 'Loan', 'Other'];
+Core.DEBT_ACCOUNT_TYPES = ['Credit card', 'Loan'];
+Core.isDebtType = t => /credit|loan|mortgage|debt|paylater/i.test(String(t || ''));
+Core.guessPayType = function (name) {
+  const n = String(name || '').toLowerCase();
+  if (/\bcc\b|credit/.test(n)) return 'Credit card';
+  if (/^cash\b|\bcash$/.test(n)) return 'Cash';
+  if (/pay\b|wallet|grab|shopee|gopay|ovo|dana|food app|linkaja|paylah/.test(n)) return 'E-wallet';
+  if (/account|debit|atm|bank/.test(n)) return 'Debit card';
+  if (/transfer|paynow|fast/.test(n)) return 'Bank transfer';
+  return 'Other';
+};
+/* Credit = money out (spending, the default). Debit = money in (income). Rows added to existing files once, with fixed ids so two devices do not duplicate them. */
+Core.incomeRows = function (existing) {
+  const have = new Set((existing || []).map(r => String(r['Subcategory'] || '').trim().toLowerCase())), out = [];
+  Core.DEFAULTS.categories.filter(x => x[3] === 'Debit').forEach(([cat, ic, subs]) => subs.forEach(s => {
+    if (have.has(s.toLowerCase())) return;
+    out.push({ 'Category ID': 'cat-' + Core.slug(cat), Category: cat, 'Subcategory ID': 'sub-' + Core.slug(s), Subcategory: s, Icon: ic, Active: 'Y', Flow: 'Debit' });
+  }));
+  return out;
+};
+Core.isDebitFlow = v => /^d/i.test(String(v || '').trim());
+/* Couple: who owes whom. Each expense has a payer ('Paid By', a person's name; blank = me) and an optional 'Split':
+   blank = the payer's own spending, 'Shared' = 50/50, or a person's name = that person's alone (paid by the other).
+   Returns net > 0 when the partner owes me, < 0 when I owe the partner. Income rows and unconverted rows are ignored. */
+Core.settleUp = function (list, me, partner) {
+  const lo = x => String(x || '').trim().toLowerCase(), M = lo(me), P = lo(partner);
+  let net = 0, shared = 0, paidMe = 0, paidPartner = 0, n = 0;
+  list.forEach(e => {
+    if (e.inc || e.issue || e.tot == null) return;
+    const split = String(e.split || '').trim(), sl = lo(split); if (!split) return;
+    const payerMe = !lo(e.payer) || lo(e.payer) === M, a = e.tot;
+    if (sl === 'shared') { n++; shared += a; if (payerMe) { paidMe += a; net += a / 2; } else { paidPartner += a; net -= a / 2; } }
+    else if ((sl === P && payerMe) || (sl === M && !payerMe)) { n++; if (payerMe) net += a; else net -= a; }
+  });
+  return { net, shared, paidMe, paidPartner, n };
+};
 Core.seedRows = function (name) {
   const D = Core.DEFAULTS;
   switch (name) {
-    case 'settings': return [{ Key: 'report_currency', Value: 'SGD' }, { Key: 'widgets', Value: 'trip,summary,assets,packages,trend,categories' }, { Key: 'theme', Value: 'pink' }];
-    case 'categories': { const o = []; D.categories.forEach(([c, ic, subs]) => subs.forEach(s => o.push({ 'Category ID': '', Category: c, 'Subcategory ID': '', Subcategory: s, Icon: ic, Active: 'Y' }))); Core.assignCategoryIds(o); return o; }
+    case 'settings': return [{ Key: 'report_currency', Value: 'SGD' }, { Key: 'widgets', Value: 'trip,summary,assets,packages,trend,categories' }, { Key: 'theme', Value: 'sky' }];
+    case 'categories': { const o = []; D.categories.forEach(([c, ic, subs, flow]) => subs.forEach(s => o.push({ 'Category ID': '', Category: c, 'Subcategory ID': '', Subcategory: s, Icon: ic, Active: 'Y', Flow: flow || 'Credit' }))); Core.assignCategoryIds(o); return o; }
     case 'currencies': return D.currencies.map(c => ({ Currency: c, Default: c === D.defaultCurrency ? 'Y' : '' }));
-    case 'payment_types': return D.payments.map(p => ({ 'Payment Type': p }));
+    case 'payment_types': return D.payments.map(p => ({ 'Payment Type': p, 'Type': Core.guessPayType(p) }));
     case 'fx_current': return Object.keys(D.fxCurrent).map(c => ({ Currency: c, 'Rate to IDR': String(D.fxCurrent[c]) }));
     case 'fx_history': return D.fxHistory.map(([d, c, r]) => ({ Date: d, Currency: c, 'Rate to IDR': String(r) }));
     default: return [];
@@ -367,11 +409,13 @@ Core.parseMonth = function (s) {
   }
   const d = Core.parseDate(s); return d ? d.slice(0, 7) : null;
 };
-/* accounts: [{name,cur,active,...}], bal: Map(lowercase account name -> Map(ym -> {amt})).
+/* accounts: [{name,cur,active,debt,...}], bal: Map(lowercase account name -> Map(ym -> {amt})).
    An active account with no balance for the month carries its latest earlier balance forward (flagged carried).
-   Closed (inactive) accounts count only in months where they have an explicit balance. */
-Core.assetsAt = function (accounts, bal, ym, fx, report) {
-  const items = [], missing = []; let total = 0, est = false, unconv = 0, carried = 0;
+   Closed (inactive) accounts count only in months where they have an explicit balance.
+   Debt accounts (credit cards, loans) hold the amount OWED as a positive number and subtract from the total.
+   extraDebt(ym) may return more debt, already converted to the report currency (e.g. unpaid installments). */
+Core.assetsAt = function (accounts, bal, ym, fx, report, extraDebt) {
+  const items = [], missing = []; let assets = 0, debts = 0, est = false, unconv = 0, carried = 0;
   for (const a of accounts) {
     const m = bal.get(a.name.toLowerCase()); let ent = m && m.get(ym), from = ym, isCarried = false;
     if (!ent && a.active && m) {
@@ -380,14 +424,58 @@ Core.assetsAt = function (accounts, bal, ym, fx, report) {
     }
     if (!ent) { if (a.active) missing.push(a); continue; }
     const f = fx.factor(a.cur, report, ym); let conv = null, e = false;
-    if (f) { conv = ent.amt * f.f; e = f.est; total += conv; if (e) est = true; } else unconv++;
+    if (f) { conv = ent.amt * f.f; e = f.est; if (a.debt) debts += conv; else assets += conv; if (e) est = true; } else unconv++;
     if (isCarried) carried++;
-    items.push({ acc: a, amt: ent.amt, conv, carried: isCarried, from, est: e });
+    items.push({ acc: a, amt: ent.amt, conv, carried: isCarried, from, est: e, debt: !!a.debt });
   }
-  return { items, total, est, unconv, carried, missing };
+  const extra = extraDebt ? (extraDebt(ym) || 0) : 0; debts += extra;
+  return { items, total: assets - debts, assets, debts, extraDebt: extra, est, unconv, carried, missing };
 };
-Core.assetTrend = (accounts, bal, months, fx, report) => months.map(ym => Core.assetsAt(accounts, bal, ym, fx, report).total);
+Core.assetTrend = (accounts, bal, months, fx, report, extraDebt) => months.map(ym => Core.assetsAt(accounts, bal, ym, fx, report, extraDebt).total);
 
+/* ---------------- installments ---------------- */
+Core.curDecimals = cur => (/^(IDR|KRW|JPY|VND)$/i.test(String(cur || '')) ? 0 : 2);
+Core.roundCur = (x, cur) => { const d = Core.curDecimals(cur), k = Math.pow(10, d); return Math.round((x + Number.EPSILON) * k) / k; };
+/* n amounts that add up to total exactly: equal parts, the last one takes the rounding difference */
+Core.splitParts = function (total, n, cur) {
+  n = Math.max(1, Math.floor(n)); const each = Core.roundCur(total / n, cur), out = [];
+  let used = 0; for (let i = 0; i < n - 1; i++) { out.push(each); used += each; }
+  out.push(Core.roundCur(total - used, cur)); return out;
+};
+/* date k months after `start` on day-of-month `day` (clamped to the month's last day) */
+Core.addMonthsOn = function (start, k, day) {
+  const [y, m] = start.split('-').map(Number); const t = (m - 1) + k, yy = y + Math.floor(t / 12), mm = ((t % 12) + 12) % 12 + 1;
+  const ym = yy + '-' + pad(mm); return ym + '-' + pad(Math.min(Math.max(1, day || Number(start.slice(8, 10))), Core.daysInMonth(ym)));
+};
+/* parts 2..n of a plan: monthly on `day` starting the month after `start` */
+Core.monthlyDates = (start, day, n) => { const o = []; for (let k = 1; k < n; k++) o.push(Core.addMonthsOn(start, k, day)); return o; };
+/* what is still owed on installment plans at the end of month ym, as [{cur, amt}] (pending parts, or parts settled after ym) */
+Core.installmentsOwed = function (plans, ym) {
+  const end = Core.eom(ym), out = [];
+  for (const p of plans) {
+    if (!p.start || p.start > end) continue;
+    let amt = 0;
+    for (const it of p.items) { if (it.status === 'skipped' || isNaN(it.amt)) continue; if (it.status === 'pending' || (it.paid && it.paid > end)) amt += it.amt; }
+    if (amt > 0) out.push({ cur: p.cur, amt, plan: p });
+  }
+  return out;
+};
+/* Forecast an account's balance for month ym from its last recorded balance:
+   asset: base + expected monthly money in - spending on linked payment types - installments due
+   debt : base + spending + installments due - expected monthly repayment
+   spend / due: Map ym -> amount in the account's currency. Returns null when there is no earlier balance to start from. */
+Core.projectAccount = function (a, bal, ym, spend, due, inc) {
+  inc = inc || new Map();
+  const m = bal.get(a.name.toLowerCase()); if (!m) return null;
+  const rec = m.get(ym); if (rec) return { recorded: true, amt: rec.amt };
+  let base = null; for (const k of m.keys()) if (k < ym && (base === null || k > base)) base = k;
+  if (base === null) return null;
+  const months = []; for (let c = base; c < ym;) { const [y, mo] = c.split('-').map(Number); c = mo === 12 ? (y + 1) + '-01' : y + '-' + pad(mo + 1); months.push(c); }
+  let sp = 0, du = 0, ic = 0; months.forEach(k => { sp += (spend.get(k) || 0); du += (due.get(k) || 0); ic += (inc.get(k) || 0); });
+  const inflow = (a.monthlyIn || 0) * months.length, start = m.get(base).amt;
+  const end = a.debt ? start + sp + du - inflow - ic : start + inflow + ic - sp - du;
+  return { recorded: false, from: base, start, inflow, income: ic, spent: sp, due: du, end, months: months.length };
+};
 /* package state: active | completed (all sessions used) | expired (marked by you) | lapsed (expiry date passed) */
 Core.packageInfo = function (p, used, today) {
   const total = parseInt(p['Sessions'], 10) || 0, exp = Core.parseDate(p['Expiry Date']);

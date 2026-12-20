@@ -22,3 +22,7 @@
 
 # PersonalDash: keep the local Capacitor plugin (loaded by reflection from the bridge)
 -keep class com.personaldash.app.DriveAuthPlugin { *; }
+
+-keep class com.personaldash.app.WidgetBridgePlugin { *; }
+-keep class com.personaldash.app.PersonalWidgetProvider { *; }
+-keep class com.personaldash.app.QuickAddActivity { *; }

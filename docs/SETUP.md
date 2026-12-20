@@ -12,7 +12,7 @@ Google sign-in will not work when you open `index.html` from your disk, so the a
 
 1. Create a free account at github.com.
 2. Click **New repository**. Name it `personaldash`. Choose **Public** (free Pages needs a public repo). The repo holds only app code. Your data never goes there.
-3. Click **uploading an existing file**. Drag in every file from the `personaldash` folder: `index.html`, `home.html`, `privacy.html`, `app.js`, `core.js`, `config.js`, `sw.js`, `manifest.webmanifest`, `icon.svg`, `icon-192.png`, `icon-512.png`. Click **Commit changes**.
+3. Click **uploading an existing file**. Drag in everything from the unzipped folder (the files `index.html`, `home.html`, `privacy.html`, `sw.js`, `manifest.webmanifest` and the folders `js`, `img`, `docs`, `tests`, `mobile`, `.github`). Click **Commit changes**. See `README.md` for what each folder holds.
 4. Open **Settings → Pages**. Under *Build and deployment*, set Source to **Deploy from a branch**, branch `main`, folder `/ (root)`. Save.
 5. After about a minute your address appears: `https://YOURNAME.github.io/personaldash/`
 
@@ -193,6 +193,12 @@ Upload the new files to GitHub (wait a minute for GitHub Pages to publish). From
 - **Which expenses count toward a trip:** an expense counts if it is tagged with the trip's **Tag**, or, with no matching tag, if its date falls within the trip dates. The tag wins: a tagged expense counts even if dated outside the trip (for flights booked early). If two trips share a tag, the one containing the date is used. If trip dates overlap, the later-starting trip gets untagged expenses. This is a rule I chose; tell me if you want a different one.
 - Existing 4-column trips.csv files still open fine; the new columns are added on the next save. Import template and update mode (matched by Name) include Budget, Budget Currency and Tag.
 
+## Everyday improvements (this version)
+- **Default colour is now Sky** for new setups. Your existing choice is saved in settings.csv, so if yours still shows Pink, tap **Sky** once in Settings → Theme and it follows you to every device.
+- **Back button closes popups.** On the phone (and the browser Back button on PC), Back closes the open window, such as *Add expense*, instead of leaving the page or the app. If you typed something, it asks "Discard what you entered?" first. The same question appears if you tap Cancel or outside the window after typing.
+- **Swipe an expense to the left to delete it** (touch screens; on PC use Delete in the edit window). A short swipe does nothing, a long swipe asks "Delete this expense?" There is a tick box *Don't ask again for 1 hour* (per device). After a delete there is an Undo for a few seconds.
+- **Filter expenses** (Expenses page → ⚙ Filter): category, subcategory, payment type, currency and tag. All filled-in boxes must match. Active filters show as chips you can tap to remove. With a filter or a search on, tick *all months* to look across every month.
+
 ## Phone: install, offline, shortcuts
 - **Install on Android:** open the site in Chrome, menu (⋮) → *Install app* (or *Add to Home screen*). It then opens full screen like an app.
 - **Offline:** open the app once while online. After that it starts without internet, keeps a copy of your data on the phone, and uploads changes by itself when you are back online. The app also asks the browser to keep that copy from being cleared when storage runs low (the browser may decline).
@@ -208,3 +214,34 @@ Settings → **App lock** → switch on and choose a PIN or passcode (at least 4
 
 ## What is not built yet
 Accounts that count as debt (credit cards, loans) are not supported yet, so every account adds to your total.
+
+## Installments, debts and account forecasts (this version)
+
+**Installments.** More → Installments → "+ Plan" (or tick "Pay in installments" when adding a package).
+- Enter total, number of payments, first payment date and amount. The first payment is recorded as an expense immediately.
+- The rest are debts. Choose "Same day every month" (equal parts; the last part absorbs rounding; days past month end clamp, e.g. 31st becomes 28th) or "I enter each one" (your own date and amount per part).
+- When a part's due date arrives it appears under "Due now" (and as a card on the dashboard). **Confirm** records it as an expense (dated the due date, or today if confirmed early). **Skip** means you no longer owe it (Undo available). Nothing is recorded automatically without your confirmation.
+- Open a plan to change the date or amount of parts that are not paid yet. Deleting a plan keeps expenses already recorded.
+- Unpaid parts count as a debt in your net worth (Assets page), converted at that month's FX rate.
+
+**Debt accounts.** In an account, set Kind = Debt (credit card, loan). Store the amount owed as a positive number. Net worth = assets − debts − unpaid installments. "Monthly In" means expected money in per month for an asset account, or expected repayment per month for a debt account.
+
+**Payment types → accounts.** Master data → Payment types: pick the account each payment type draws on (many payment types can point to one account).
+
+**Forecast.** On the Assets page each account with a linked payment type or Monthly In shows a projected ending balance for a month with no recorded balance:
+last recorded balance + expected monthly in − spending already logged on linked payment types − installments due (debt accounts: the reverse).
+It does **not** predict future spending you have not logged yet, so it is optimistic for the current and future months. It needs an earlier recorded balance to start from.
+
+**CSV changes.** New files `installments.csv` and `installment_items.csv`; new columns `Kind`, `Monthly In` (accounts.csv) and `Account` (payment_types.csv). Older files are read fine (missing columns treated as blank, added on next save).
+
+**Android:** upload the repo again and re-run the *Android build* workflow to rebuild the APK.
+
+## Account types, payment-type kinds and monthly in/out (this version)
+- **Account Type** now suggests: Cash, Savings, Current / Debit, E-wallet, Fixed deposit, Investment, Credit card, Loan, Other. Choosing *Credit card* or *Loan* switches Kind to Debt (you can switch it back). Existing free-text types keep working.
+- **Payment types** have a Kind (Cash, Debit card, Credit card, E-wallet, Bank transfer, Other), shown next to each one in Master data. It is guessed from the name (for example "DBS CC" is a credit card) and you can change it. It is stored in a new `Type` column of `payment_types.csv`. Next to it you choose the account that payment type draws on.
+- **Money in and out** card on the Assets page, per month: spending on the linked payment types plus installments due (out), and the expected monthly amount you set on the account (in). For a debt account these read as "charged to it" and "repaid".
+
+## Money in, and couple basics (this version)
+- **Categories have a Kind.** Credit = money out (all your current categories). Debit = money in. Edit a category to change it. A new **Income** category with Salary, Pocket money, Sales, Bonus, Interest and dividends, Refund, Gift received and Other income is added once to your existing data (and seeded for new users). Delete or rename them freely.
+- Income entries use the normal Add form. They show as green +amounts, never count as spending (totals, pie, trips, widget), and appear in a "Money in" card with the month's net. If a payment type is linked to an account, logged income counts as money in for that account's forecast.
+- **Couple** (Settings): names, Paid by / Split on expenses, a Settle up card, and an Owner on accounts. New columns: `Paid By`, `Split` (expenses.csv), `Owner` (accounts.csv), `Flow` (categories.csv). Older files still load. Plan and limits: docs/COUPLE.md.

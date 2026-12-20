@@ -1,9 +1,9 @@
 /* Service worker: lets PersonalDash open offline.
    Strategy: NETWORK FIRST. Online, every load revalidates against the server (so a new version shows up on the next
    open, no manual cache clearing). Offline or on a very slow connection (4 s), the last good copy is served. */
-const VERSION = 'v8';
+const VERSION = 'v13';
 const CACHE = 'personaldash-' + VERSION;
-const SHELL = ['./', 'index.html', 'core.js', 'app.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const SHELL = ['./', 'index.html', 'js/core.js', 'js/app.js', 'js/config.js', 'manifest.webmanifest', 'img/icon.svg', 'img/icon-192.png', 'img/icon-512.png'];
 const FRESH = { cache: 'reload' };   // bypass the browser's HTTP cache (GitHub Pages sends max-age=600)
 
 self.addEventListener('install', e => {

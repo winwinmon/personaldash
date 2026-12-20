@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffd4fe">
-<script>try{var t=localStorage.getItem("personaldash.theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<meta name="theme-color" content="#dbeafe">
+<script>try{var t=localStorage.getItem("personaldash.theme");document.documentElement.setAttribute("data-theme",t||"sky")}catch(e){}</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PersonalDash">
 <title>PersonalDash</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icon-192.png">
 <style>
 :root,[data-theme=pink]{--bg:#fff3ff;--hdr:#ffd4fe;--card:#fff;--ink:#2b1630;--mut:#86708b;--line:#f1d2f0;--acc:#b0179e;--on-acc:#fff;--acc2:#ffd4fe;--bad:#d0243a;--warn:#b45309;--ok:#15803d;--r:14px;--sh:0 1px 2px rgba(120,20,110,.08)}
 [data-theme=lavender]{--bg:#f7f4ff;--hdr:#e3dcff;--ink:#211a38;--mut:#7a7399;--line:#ddd5f5;--acc:#6a45d6;--acc2:#e3dcff;--sh:0 1px 2px rgba(60,30,140,.08)}
@@ -175,6 +175,12 @@ body.locked>*:not(#lockRoot){visibility:hidden}
 .lockbox input{text-align:center;font-size:18px;margin:10px 0 6px}.lockbox .btn{width:100%}
 .lockerr{color:var(--bad);min-height:22px;font-size:14px;margin:4px 0}
 .linkbtn{background:none;border:0;color:var(--acc);text-decoration:underline;font-size:14px;padding:6px}
+/* swipe to delete, expense filters */
+.swr{position:relative;overflow:hidden}.swr .row{position:relative;background:var(--card);touch-action:pan-y;transition:transform .15s}.swr .row.dragging{transition:none}
+.swdel{position:absolute;right:0;top:0;bottom:0;width:140px;display:flex;align-items:center;justify-content:center;background:var(--bad);color:#fff;font-weight:600;font-size:14px}
+.xfchips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}.grow{flex:1}
+/* installments, forecast */
+.proj{color:var(--ink)}.prow{display:flex;align-items:center;gap:8px;padding:6px 0}.prow .pn{width:26px;color:var(--mut);font-size:13px}.prow.pend input{min-width:0;flex:1}.paysel{display:block;margin-top:4px;max-width:100%;padding:4px 6px;font-size:13px;min-height:0}
 </style>
 </head>
 <body>
@@ -184,8 +190,8 @@ body.locked>*:not(#lockRoot){visibility:hidden}
 <button id="fab" data-a="addExp" aria-label="Add expense">+</button>
 <div id="sheetRoot"></div>
 <div id="toast" role="status"></div>
-<script src="config.js"></script>
-<script src="core.js"></script>
-<script src="app.js"></script>
+<script src="js/config.js"></script>
+<script src="js/core.js"></script>
+<script src="js/app.js"></script>
 </body>
 </html>
