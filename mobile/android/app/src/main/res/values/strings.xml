@@ -4,5 +4,5 @@
     <string name="title_activity_main">PersonalDash</string>
     <string name="package_name">com.personaldash.app</string>
     <string name="custom_url_scheme">com.personaldash.app</string>
-    <string name="widget_description">This month's spending, trip countdown and a quick add button</string>
+    <string name="widget_description">This month\'s spending, trip countdown and a quick add button</string>
 </resources>

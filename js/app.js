@@ -196,6 +196,18 @@ function derive() {
     const x = { i, row: r, name, owner: String(r['Owner'] || '').trim(), country: r['Country'] || '', bank: r['Bank'] || '', type: r['Type'] || '', cur: String(r['Currency'] || '').trim().toUpperCase(), note: r['Note'] || '', active: !/^(n|no|0|false|inactive|closed)/i.test(String(r['Active'] || '').trim()), debt: /^d/i.test(String(r['Kind'] || '').trim()), monthlyIn: Math.max(0, Core.parseNum(r['Monthly In']) || 0) };
     D.acc.push(x); D.accMap.set(name.toLowerCase(), x);
   });
+  // partner (read-only copies from the shared folder)
+  D.pexp = []; D.pAcc = []; D.pBal = new Map();
+  if (coupleOn() && sharedId()) {
+    const pn = partnerName() || PART.name;
+    D.pexp = PART.expenses.map(r => {
+      const e = Core.normExpense(r); e.partner = true; e.idx = -1; const m = D.subMap.get((e.sub || '').toLowerCase());
+      if (m) { e.inc = !!m.inc; e.cat = m.cat; e.sub = m.sub; } else e.inc = /^income$/i.test(e.cat);
+      Core.convertExpense(e, D.fx, D.report); e.payer = canonPerson(String(r['Paid By'] || '').trim()) || partnerEmail(); return e;
+    });
+    PART.accounts.forEach(r => { const name = String(r['Name'] || '').trim(); if (name) D.pAcc.push({ name, owner: pn, cur: String(r['Currency'] || '').trim().toUpperCase(), active: !/^(n|no|0|false|inactive|closed)/i.test(String(r['Active'] || '').trim()), debt: /^d/i.test(String(r['Kind'] || '').trim()) }); });
+    PART.balances.forEach(r => { const ym = Core.parseMonth(r['Month']), amt = Core.parseNum(r['Amount']), k = String(r['Account'] || '').trim().toLowerCase(); if (!ym || isNaN(amt) || !k) return; if (!D.pBal.has(k)) D.pBal.set(k, new Map()); D.pBal.get(k).set(ym, { amt }); });
+  }
   // payment type -> account links (a payment type draws from one account; an account can have many payment types)
   D.payAcc = new Map(); D.accPays = new Map(); D.payKind = new Map(); S.payment_types.tbl.rows.forEach(r => { const p = String(r['Payment Type'] || '').trim(); if (p) D.payKind.set(p.toLowerCase(), String(r['Type'] || '').trim() || Core.guessPayType(p)); });
   S.payment_types.tbl.rows.forEach(r => {
@@ -404,13 +416,100 @@ async function listFolder() {
   return m;
 }
 const driveDownload = async id => (await gfetch(API + '/files/' + id + '?alt=media')).text();
-async function driveCreate(name, text) {
+async function driveCreate(name, text, parent) {
   const b = 'ledgerb' + Math.random().toString(36).slice(2);
-  const body = '--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name, parents: [SYNC.folderId], mimeType: 'text/csv' }) + '\r\n--' + b + '\r\nContent-Type: text/csv; charset=UTF-8\r\n\r\n' + text + '\r\n--' + b + '--';
+  const body = '--' + b + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name, parents: [parent || SYNC.folderId], mimeType: 'text/csv' }) + '\r\n--' + b + '\r\nContent-Type: text/csv; charset=UTF-8\r\n\r\n' + text + '\r\n--' + b + '--';
   return (await gfetch(UPLOAD + '/files?uploadType=multipart&fields=id,md5Checksum', { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body })).json();
 }
 async function driveUpdate(id, text) {
   return (await gfetch(UPLOAD + '/files/' + id + '?uploadType=media&fields=id,md5Checksum', { method: 'PATCH', headers: { 'Content-Type': 'text/csv; charset=UTF-8' }, body: text })).json();
+}
+
+/* ---------------- couple: shared folder ----------------
+   Each person keeps their own PersonalDashboard folder as the source of truth. In addition, each app PUBLISHES a copy of its own
+   expenses, accounts and balances into one shared folder (files named "<my-name>__expenses.csv" ...) and READS the partner's copies,
+   read-only. Nobody ever writes the other person's files, so two phones never overwrite each other. */
+const PART = { name: '', expenses: [], accounts: [], balances: [], md5: {}, at: 0 };
+const COUPLE = { last: 0, err: '', found: [], busy: false };
+const PUB = ['expenses', 'accounts', 'balances'];
+const slug = x => String(x || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'me';
+const hashStr = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return String(h) + ':' + t.length; };
+const sharedId = () => String(getSet('shared_folder_id') || '').trim();
+async function loadPartner() { try { const r = await idb.get('partner'); if (r) { PART.name = r.name || ''; PART.expenses = r.expenses || []; PART.accounts = r.accounts || []; PART.balances = r.balances || []; PART.md5 = r.md5 || {}; PART.at = r.at || 0; } } catch (e) {} }
+function savePartner() { try { idb.set('partner', { name: PART.name, expenses: PART.expenses, accounts: PART.accounts, balances: PART.balances, md5: PART.md5, at: PART.at }); } catch (e) {} }
+async function coupleSync() {
+  const fid = sharedId(); if (!fid || !coupleOn() || !meEmail() || COUPLE.busy) return; COUPLE.busy = true;
+  try {
+    const me = slug(meId()), q = encodeURIComponent("'" + fid + "' in parents and trashed=false");
+    const r = await (await gfetch(API + '/files?q=' + q + '&fields=files(id,name,md5Checksum)&orderBy=createdTime&pageSize=200')).json();
+    const files = r.files || []; let pub = {}; try { pub = JSON.parse(LS.get('pub') || '{}'); } catch (e) {}
+    for (const n of PUB) {                                                         // 1. publish my copy (only when it changed)
+      const fname = me + '__' + FILES[n].file, text = textOf(n), h = hashStr(text), have = files.find(f => f.name === fname), rec = pub[fname];
+      if (have && rec && rec.id === have.id && rec.h === h) continue;
+      const res = have ? await driveUpdate(have.id, text) : await driveCreate(fname, text, fid);
+      pub[fname] = { id: res.id || (have && have.id), h };
+    }
+    LS.set('pub', JSON.stringify(pub));
+    const mine = new Set(PUB.map(n => me + '__' + FILES[n].file));                  // 2. read the partner's copy
+    const others = files.filter(f => /__(expenses|accounts|balances)\.csv$/.test(f.name) && !mine.has(f.name));
+    const prefixes = [...new Set(others.map(f => f.name.split('__')[0]))];
+    const want = slug(partnerEmail()), pick = prefixes.includes(want) ? want : '';
+    if (!pick && prefixes.length) logOnce('warn', 'couple', 'The shared folder has files from ' + prefixes.join(', ') + ' but none from your partner\'s email (' + partnerEmail() + ')', 'Check the email in Settings → Couple, or ask your partner which Google account they use.');
+    COUPLE.found = others.filter(f => f.name.startsWith(pick + '__')).map(f => f.name);
+    let changed = false;
+    if (pick && PART.name && PART.name !== pick) { PART.expenses = []; PART.accounts = []; PART.balances = []; PART.md5 = {}; changed = true; }
+    if (pick) PART.name = pick;
+    for (const n of PUB) {
+      const f = others.find(x => x.name === pick + '__' + FILES[n].file); if (!f || PART.md5[n] === f.md5Checksum) continue;
+      const text = await driveDownload(f.id); let tbl;
+      try { tbl = Core.tableFromText(text, FILES[n].cols); } catch (e) { logOnce('warn', 'couple', pick + '__' + FILES[n].file + ' could not be read: ' + e.message); continue; }
+      PART[n] = tbl.rows; PART.md5[n] = f.md5Checksum; changed = true;
+    }
+    COUPLE.last = Date.now(); COUPLE.err = '';
+    if (changed) { PART.at = Date.now(); savePartner(); derive(); renderSafe(); } else if (UI.page === 'settings') renderPageSoon();
+  } catch (e) {
+    COUPLE.err = e.message; if (!e.offline) log('warn', 'couple', 'Shared folder sync failed: ' + e.message, e.stack);
+  } finally { COUPLE.busy = false; }
+}
+async function coupleCreateFolder() {
+  const email = partnerEmail();
+  if (!coupleOn()) { toast('Enter your partner\'s Google email first'); return; }
+  try {
+    await getToken(true);
+    const c = await (await gfetch(API + '/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'PersonalDash-shared', mimeType: 'application/vnd.google-apps.folder' }) })).json();
+    await gfetch(API + '/files/' + c.id + '/permissions?sendNotificationEmail=true', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'user', role: 'writer', emailAddress: email }) });
+    setSet('shared_folder_id', c.id); toast('Shared folder created and shared with ' + email); syncAll({ force: true });
+  } catch (e) { log('error', 'couple', 'Could not create the shared folder: ' + e.message, e.stack); toast('Could not create the shared folder: ' + e.message); }
+}
+function loadScript(src) { return new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(el); }); }
+async function coupleVerify(id) {
+  try { const r = await (await gfetch(API + '/files/' + encodeURIComponent(id) + '?fields=id,name,mimeType')).json(); return r && r.mimeType === 'application/vnd.google-apps.folder' ? '' : 'That id is not a folder.'; }
+  catch (e) { return e.status === 404 || e.status === 403 ? 'Google has not given this app access to that folder yet. After the other person shares it this can take 5 to 10 minutes. Try again later, or choose the folder with the picker.' : e.message; }
+}
+async function coupleUse(id) {
+  const bad = await coupleVerify(id); if (bad) { toast(bad); log('warn', 'couple', bad); return false; }
+  setSet('shared_folder_id', id); toast('Connected. Your partner\'s data can take a few minutes to appear.'); syncAll({ force: true }); return true;
+}
+async function coupleConnect() {
+  const cfg = window.PERSONALDASH_CONFIG || {};
+  try {
+    await getToken(true);
+    const q = encodeURIComponent("name='PersonalDash-shared' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    const r = await (await gfetch(API + '/files?q=' + q + '&fields=files(id,name,ownedByMe)&pageSize=10')).json(), f = (r.files || []);
+    if (f.length) { if (f.length > 1) logOnce('warn', 'couple', 'More than one folder named PersonalDash-shared is visible; using the first'); if (await coupleUse(f[0].id)) return; }
+  } catch (e) { log('warn', 'couple', 'Looking for the shared folder failed: ' + e.message); }
+  const manual = async () => { const id = (prompt('Google has not shown this app the folder yet. Paste the shared folder id (your partner can copy it from Settings → Couple), or cancel and try again in a few minutes:') || '').trim(); if (id) await coupleUse(id); };
+  const projectNumber = cfg.projectNumber || String(cfg.clientId || '').split('-')[0];
+  if (NATIVE || !cfg.pickerKey || !projectNumber) { await manual(); return; }
+  try {
+    const token = await getToken(true);
+    if (!window.gapi) await loadScript('https://apis.google.com/js/api.js');
+    await new Promise(r => window.gapi.load('picker', r));
+    const g = window.google.picker, view = new g.DocsView(g.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setOwnedByMe(false);
+    new g.PickerBuilder().addView(view).setOAuthToken(token).setDeveloperKey(cfg.pickerKey).setAppId(projectNumber).setCallback(d => {
+      if (d.action === 'picked' && d.docs && d.docs[0]) coupleUse(d.docs[0].id);
+    }).build().setVisible(true);
+  } catch (e) { log('warn', 'couple', 'Picker failed: ' + e.message); await manual(); }
 }
 
 /* ---------------- sync engine ---------------- */
@@ -460,11 +559,13 @@ async function syncAll(opts) {
   SYNC.running = true; setSync('syncing');
   try {
     if (opts.interactive) await getToken(true); else await getToken(false);
+    if (!getSet('me_email')) { try { const a = await (await gfetch(API + '/about?fields=user(emailAddress)')).json(); if (a && a.user && a.user.emailAddress) { setSetQuiet('me_email', String(a.user.emailAddress).toLowerCase()); D.needSync = true; } } catch (e) { /* retried on the next sync */ } }
     if (!SYNC.folderId) { SYNC.folderId = await findOrCreateFolder(); LS.set('folderId', SYNC.folderId); }
     let listing;
     try { listing = await listFolder(); }
     catch (e) { if (e.status === 404) { LS.del('folderId'); SYNC.folderId = await findOrCreateFolder(); LS.set('folderId', SYNC.folderId); listing = await listFolder(); } else throw e; }
     for (const name of ORDER) await syncFile(name, listing);
+    await coupleSync();
     SYNC.last = Date.now(); LS.set('lastSync', String(SYNC.last));
     setSync(pendingCount() ? 'pending' : 'synced');
   } catch (e) {
@@ -675,36 +776,60 @@ function dashboardPage() {
   const n = activeFilterCount();
   h += '<div class="toolbar">' + monthNav() + '<button class="chip' + (n ? ' on' : '') + '" data-a="openFilter">⚙︎ Filters' + (n ? ' <span class="badge">' + n + '</span>' : '') + '</button></div>';
   if (!D.exp.length) h += card('', '<div class="empty">No expenses yet.<br>Tap <b>+</b> to add your first one.</div>');
-  h += settleCard() + incomeCard();
-  const list = D.exp.filter(e => !e.issue && !e.inc && passes(e));
+  h += whoChips() + settleCard() + incomeCard();
+  const list = whoExp().filter(e => !e.issue && !e.inc && passes(e));
   const ctx = { list, by: aggByMonth(list) };
   h += '<div class="grid2">' + D.widgets.map(w => '<div class="' + (w === 'trend' || w === 'categories' ? 'full' : '') + '">' + W[w](ctx) + '</div>').join('') + '</div>';
   return h;
 }
 
 /* ---- expenses ---- */
-const meName = () => String(getSet('me_name') || '').trim(), partnerName = () => String(getSet('partner_name') || '').trim(), coupleOn = () => !!partnerName();
-function ownerLabel(o) { o = String(o || '').trim(); if (!o || o.toLowerCase() === meName().toLowerCase()) return 'Mine'; if (o.toLowerCase() === 'shared') return 'Shared'; return o; }
+if (!UI.who) UI.who = LS.get('who') || 'mine';
+const whoExp = () => UI.who === 'partner' && D.pexp.length ? D.pexp : UI.who === 'both' && D.pexp.length ? D.exp.concat(D.pexp) : D.exp;
+function whoChips() {
+  if (!D.pexp || !D.pexp.length) return '';
+  const w = D.pexp.length ? UI.who : 'mine';
+  return '<div class="chips" style="margin:4px 0">' + [['mine', 'Mine'], ['partner', partnerName() || 'Partner'], ['both', 'Both']].map(x => '<button class="chip' + (w === x[0] ? ' on' : '') + '" data-a="setWho" data-v="' + x[0] + '">' + esc(x[1]) + '</button>').join('') + '</div>';
+}
+function partnerRow(e) {
+  return '<div class="row"><span class="ico">' + esc(catIcon(e.cat)) + '</span><span class="mid"><b>' + esc(e.sub || '(no subcategory)') + '</b><small>' + esc(e.cat) + ' · 👤 ' + esc(personLabel(e.payer)) + (e.row['Split'] ? ' · ' + esc(personLabel(e.row['Split'])) : '') + '</small>' + (e.note ? '<small class="note">' + esc(e.note) + '</small>' : '') + '</span><span class="amt"><b' + (e.inc ? ' class="ok"' : '') + '>' + (e.tot == null ? '—' : (e.inc ? '+' : '') + money(e.tot)) + '</b><small>' + esc(e.row['Amount'] + ' ' + e.cur) + '</small></span></div>';
+}
+/* People are identified by Google email (stable and exact). Names are only display labels, so each of you can call the other anything. */
+const meEmail = () => String(getSet('me_email') || '').trim().toLowerCase(), partnerEmail = () => String(getSet('partner_email') || '').trim().toLowerCase();
+const meName = () => String(getSet('me_name') || '').trim(), partnerName = () => String(getSet('partner_name') || '').trim() || partnerEmail().split('@')[0];
+const coupleOn = () => /^\S+@\S+\.\S+$/.test(partnerEmail());
+const meId = () => meEmail() || meName() || 'me';
+/* Stored values in Paid By / Split / Owner: an email, 'Shared', or blank. Older rows may hold a name: map those to the email. */
+function canonPerson(v) {
+  const x = String(v || '').trim(), l = x.toLowerCase(); if (!x) return '';
+  if (l === 'shared') return 'Shared'; if (l === meEmail() || l === partnerEmail()) return l;
+  if (meName() && l === meName().toLowerCase()) return meId(); if (partnerName() && l === partnerName().toLowerCase()) return partnerEmail();
+  return x;
+}
+function personLabel(v) { const c = canonPerson(v); if (!c) return ''; if (c === 'Shared') return 'Shared'; if (c === meId()) return meName() || 'Me'; if (c === partnerEmail()) return partnerName(); return c; }
+function ownerLabel(o) { const c = canonPerson(o); if (!c || c === meId()) return 'Mine'; return c === 'Shared' ? 'Shared' : personLabel(c); }
 function settleCard() {
   if (!coupleOn()) return '';
-  const list = D.exp.filter(e => !e.issue && !e.inc && e.ym === UI.ym).map(e => Object.assign({}, e, { payer: e.row['Paid By'], split: e.row['Split'] }));
-  const r = Core.settleUp(list, meName() || 'Me', partnerName()); if (!r.n) return '';
+  const list = D.exp.concat(D.pexp || []).filter(e => !e.issue && !e.inc && e.ym === UI.ym).map(e => Object.assign({}, e, { payer: e.partner ? canonPerson(e.payer) : canonPerson(e.row['Paid By']), split: canonPerson(e.row['Split']) }));
+  const r = Core.settleUp(list, meId(), partnerEmail()); if (!r.n) return '';
   const who = partnerName(), msg = Math.abs(r.net) < 0.005 ? 'You are even.' : r.net > 0 ? '<b class="ok">' + esc(who) + ' owes you ' + money(r.net) + '</b>' : '<b class="bad">You owe ' + esc(who) + ' ' + money(-r.net) + '</b>';
   return card('Settle up · ' + Core.monthLabel(UI.ym), '<div>' + msg + '</div><small>From ' + r.n + ' shared or split expense' + (r.n === 1 ? '' : 's') + ' this month. Shared total ' + money(r.shared) + ' (you paid ' + money(r.paidMe) + ', ' + esc(who) + ' paid ' + money(r.paidPartner) + '). Balances are not carried between months.</small>');
 }
 function ownerCard() {
   const owners = new Map(); D.acc.filter(a => a.active).forEach(a => { const k = ownerLabel(a.owner); if (!owners.has(k)) owners.set(k, []); owners.get(k).push(a); });
+  if (D.pAcc && D.pAcc.length) owners.set(partnerName() + ' (their files)', null);
   if (owners.size < 2) return '';
-  return card('By owner · ' + Core.monthLabel(UI.ym), [...owners.entries()].sort((a, b) => a[0] === 'Mine' ? -1 : b[0] === 'Mine' ? 1 : a[0].localeCompare(b[0])).map(([k, accs]) => { const A = Core.assetsAt(accs, D.bal, UI.ym, D.fx, D.report); return '<div class="row"><span class="mid"><b>' + esc(k) + '</b><small>' + accs.length + ' account' + (accs.length === 1 ? '' : 's') + '</small></span><span class="amt"><b>' + money(A.total) + '</b></span></div>'; }).join('') + '<small>Assets minus debts of the accounts marked for each owner. Installment debts are not split by owner.</small>');
+  return card('By owner · ' + Core.monthLabel(UI.ym), [...owners.entries()].sort((a, b) => a[0] === 'Mine' ? -1 : b[0] === 'Mine' ? 1 : a[0].localeCompare(b[0])).map(([k, accs]) => { const ro = accs === null, list = ro ? D.pAcc.filter(a => a.active) : accs, A = ro ? Core.assetsAt(list, D.pBal, UI.ym, D.fx, D.report) : Core.assetsAt(accs, D.bal, UI.ym, D.fx, D.report); return '<div class="row"><span class="mid"><b>' + esc(k) + '</b><small>' + list.length + ' account' + (list.length === 1 ? '' : 's') + (ro ? ' · read-only from their shared files' + (PART.at ? ', updated ' + new Date(PART.at).toLocaleString() : '') : '') + '</small></span><span class="amt"><b>' + money(A.total) + '</b></span></div>'; }).join('') + '<small>Assets minus debts of the accounts marked for each owner. Installment debts are not split by owner.</small>');
 }
 function incomeCard() {
   let inn = 0, out = 0, n = 0;
-  D.exp.forEach(e => { if (e.issue || e.ym !== UI.ym || e.tot == null) return; if (e.inc) { inn += e.tot; n++; } else out += e.tot; });
+  whoExp().forEach(e => { if (e.issue || e.ym !== UI.ym || e.tot == null) return; if (e.inc) { inn += e.tot; n++; } else out += e.tot; });
   if (!n) return '';
   const net = inn - out;
   return card('Money in · ' + Core.monthLabel(UI.ym), '<div class="bline"><b class="ok">+' + money(inn) + '</b><span><small>in this month</small></span></div><small>Spent ' + money(out) + ' · net <b class="' + (net >= 0 ? 'ok' : 'bad') + '">' + (net >= 0 ? '+' : '−') + money(Math.abs(net)) + '</b> (income − spending, before filters)</small>');
 }
 function expenseRow(e) {
+  if (e.partner) return partnerRow(e);
   const showOrig = e.cur !== D.report && !isNaN(e.amt);
   return '<div class="swr"><span class="swdel" aria-hidden="true">🗑 Delete</span><button class="row" data-a="editExp" data-i="' + e.idx + '"><span class="ico">' + esc(catIcon(e.cat)) + '</span><span class="mid"><b>' + (e.issue ? '⚠ ' : '') + esc(e.sub || '(no subcategory)') + (e.unknownSub ? ' ⚠' : '') + '</b><small>' + esc(e.cat) + (e.channel ? ' · ' + esc(e.channel) : '') + (e.pay ? ' · ' + esc(e.pay) : '') + '</small>' +
     (e.note ? '<small class="note">' + esc(e.note) + '</small>' : '') + (e.tags.length ? '<span>' + e.tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('') + '</span>' : '') +
@@ -744,13 +869,13 @@ function openXFilter() {
 function expensesPage() {
   const q = UI.search.trim().toLowerCase(), fa = xfActive();
   const hay = e => [e.sub, e.cat, e.note, e.channel, e.pay, e.cur, e.tags.join(' '), String(e.row['Amount']), e.row['Date']].join(' ').toLowerCase();
-  let list = D.exp.filter(e => !e.issue && ((q || fa) && UI.allMonths ? true : e.ym === UI.ym) && (!q || hay(e).includes(q)) && xfMatch(e));
+  let list = whoExp().filter(e => !e.issue && ((q || fa) && UI.allMonths ? true : e.ym === UI.ym) && (!q || hay(e).includes(q)) && xfMatch(e));
   const bad = D.exp.filter(e => e.issue);
-  list.sort((a, b) => b.date.localeCompare(a.date) || b.idx - a.idx);
+  list.sort((a, b) => b.date.localeCompare(a.date) || b.idx - a.idx);   // partner rows (idx -1) sort after mine on the same day
   const capped = list.length > 250; if (capped) list = list.slice(0, 250);
   let tot = 0, totIn = 0; list.forEach(e => { if (e.tot != null) { if (e.inc) totIn += e.tot; else tot += e.tot; } });
   const byDay = new Map(); list.forEach(e => { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date).push(e); });
-  let h = '<div class="toolbar">' + ((q || fa) && UI.allMonths ? '<b>All months</b>' : monthNav()) + '<span class="mut">' + list.length + ' · ' + money(tot) + (totIn ? ' <span class="ok">+' + money(totIn) + ' in</span>' : '') + '</span><button class="chip' + (fa ? ' on' : '') + '" data-a="openXf">⚙ Filter' + (fa ? ' (' + fa + ')' : '') + '</button><button class="chip" data-a="openImport" data-kind="expenses">⬆ Import CSV</button></div>' +
+  let h = whoChips() + '<div class="toolbar">' + ((q || fa) && UI.allMonths ? '<b>All months</b>' : monthNav()) + '<span class="mut">' + list.length + ' · ' + money(tot) + (totIn ? ' <span class="ok">+' + money(totIn) + ' in</span>' : '') + '</span><button class="chip' + (fa ? ' on' : '') + '" data-a="openXf">⚙ Filter' + (fa ? ' (' + fa + ')' : '') + '</button><button class="chip" data-a="openImport" data-kind="expenses">⬆ Import CSV</button></div>' +
     (fa ? '<div class="xfchips">' + Object.entries(UI.xf).filter(([, v]) => v).map(([k, v]) => '<button class="chip on" data-a="xfClear" data-k="' + k + '" aria-label="Remove ' + XF_LABEL[k] + ' filter">' + XF_LABEL[k] + ': ' + esc(v) + ' ✕</button>').join('') + (fa > 1 ? '<button class="chip" data-a="xfReset">Clear all</button>' : '') + '</div>' : '') +
     '<div class="two3" style="margin-bottom:10px"><input type="search" id="q" placeholder="Search note, tag, subcategory…" value="' + esc(UI.search) + '" data-input="search"><label class="tick" style="padding:0"><input type="checkbox" data-change="allMonths"' + (UI.allMonths ? ' checked' : '') + '> all months</label></div>';
   if (bad.length) h += card('⚠ Needs fixing (' + bad.length + ')', bad.map(expenseRow).join(''), 'note');
@@ -886,12 +1011,23 @@ function replaceInExpenses(col, from, to) {
 }
 
 /* ---- settings ---- */
+function coupleSettingsHtml() {
+  const id = sharedId(), st = !id ? 'Not connected to a shared folder yet.' : 'Connected. ' + (COUPLE.last ? 'Last checked ' + new Date(COUPLE.last).toLocaleTimeString() + '. ' : '') + (COUPLE.found.length ? 'Found ' + COUPLE.found.length + ' file(s) from ' + esc(PART.name) + '.' : 'No files from your partner yet (the first time this can take 5 to 10 minutes after they connect).') + (COUPLE.err ? ' <span class="bad">' + esc(COUPLE.err) + '</span>' : '');
+  return '<div class="help" style="margin-top:10px">' + st + '</div>' + (id ? '<small>Folder id: <code>' + esc(id) + '</code></small>' : '') +
+    '<div class="btnrow">' + (id ? '<button class="btn" data-a="coupleSyncNow">Check now</button><button class="btn dan" data-a="coupleOff">Disconnect</button>' : '<button class="btn pri" data-a="coupleCreate">Create shared folder</button><button class="btn" data-a="coupleConnect">Connect to partner\'s folder</button>') + '</div>' +
+    '<small>One of you creates the folder; the other connects to it. Each of you publishes a copy of your own expenses, accounts and balances there and reads the other\'s, read-only. Installments, trips and settings stay private.</small>';
+}
 function settingsPage() {
   const connected = clientId() && LS.get('signedIn');
   const all = D.widgets.concat(Object.keys(WIDGETS).filter(k => !D.widgets.includes(k)));
   let h = '<h2>Settings</h2>';
   h += card('Theme', '<div class="themes">' + THEMES.map(t => '<button class="theme' + (D.theme === t[0] ? ' on' : '') + '" data-a="setTheme" data-v="' + t[0] + '" aria-label="' + t[1] + ' theme"><i style="background:linear-gradient(135deg,' + t[2] + ' 50%,' + t[3] + ' 50%)"></i>' + t[1] + '</button>').join('') + '</div><small>Saved in settings.csv, so it follows you to your other devices.</small>');
-  h += card('Couple', '<small>Optional. Names are stored in your CSV files so you can mark who paid and how it is split. Each of you enters your own name as "Me" on your own device.</small><label class="f">My name</label><input type="text" id="me_name" value="' + esc(meName()) + '" data-change="coupleName" data-k="me_name" placeholder="e.g. Alice"><label class="f">Partner\'s name</label><input type="text" id="partner_name" value="' + esc(partnerName()) + '" data-change="coupleName" data-k="partner_name" placeholder="leave empty to turn this off">');
+  const lockedEmail = !!partnerEmail() && !UI.emailEdit;
+  h += card('Couple', '<small>Optional. People are matched by Google email, so each of you can use any nickname for the other. The nicknames are only shown on your own screens.</small>' +
+    '<label class="f">My Google account</label><input type="text" id="me_email" value="' + esc(meEmail() || '(appears after your first sync)') + '" readonly>' +
+    '<label class="f">My name on my screens <small>(optional)</small></label><input type="text" id="me_name" value="' + esc(meName()) + '" data-change="coupleName" data-k="me_name" placeholder="Me">' +
+    '<label class="f">My partner\'s Google email <small>(must match their Google account exactly; leave empty to turn this off)</small></label><div class="two3"><input type="email" id="partner_email" value="' + esc(partnerEmail()) + '"' + (lockedEmail ? ' readonly' : '') + ' data-change="coupleName" data-k="partner_email" placeholder="partner@gmail.com">' + (lockedEmail ? '<button class="btn" data-a="emailEdit">Change</button>' : '') + '</div>' +
+    '<label class="f">Nickname for my partner <small>(only you see this)</small></label><input type="text" id="partner_name" value="' + String(getSet('partner_name') || '').replace(/"/g, '&quot;') + '" data-change="coupleName" data-k="partner_name" placeholder="' + esc(partnerEmail().split('@')[0] || 'e.g. Bubu') + '">' + (coupleOn() ? coupleSettingsHtml() : ''));
   h += card('App lock', '<label class="sw"><input type="checkbox" role="switch" data-change="lockToggle"' + (lockOn() ? ' checked' : '') + '><span class="slider"></span><span>Ask for a PIN to open PersonalDash</span></label>' +
     (lockOn() ? '<label class="f" for="lk_mins">Lock after I leave the app for</label><select id="lk_mins" data-change="lockMins">' + [[0, 'As soon as I leave'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes']].map(([v, l]) => '<option value="' + v + '"' + (lockMins() === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select><div class="btnrow"><button class="btn" data-a="lockNow">🔒 Lock now</button><button class="btn" data-a="lockChange">Change PIN</button></div>' : '') +
     '<small>On or off and the timing are saved in settings.csv and follow you to your other devices. The PIN is set separately on each device and never leaves it. This is a screen lock for casual snooping, not encryption: your data is still readable by someone with technical access to this device, and your CSV files in Drive are unchanged.</small>');
@@ -1023,7 +1159,8 @@ function openExpense(row, o) {
     '<div class="help" id="billHelp" hidden>Billed amount = what your card statement actually charged. It follows the total amount automatically. Switch on <b>Replace billed amount</b> only if the bank charged something different (FX margin, fees, rounding) and then type the real figure and its currency. Reports can switch to "billed" in Filters.</div>' +
     '<label class="f">Payment type</label>' + combo('f_pay', [{ v: '', l: '— none —' }].concat(pays.map(p => ({ v: p, l: p }))), v.Pay || '') +
     '<div class="two"><div><label class="f">Channel</label><input type="text" id="f_ch" value="' + esc(v.Ch) + '" placeholder="Shop / app / website"></div><div><label class="f">Note</label><input type="text" id="f_note" value="' + esc(v.Note) + '"></div></div>' +
-    (coupleOn() ? '<div class="two"><div><label class="f">Paid by</label><select id="f_paid"><option value="' + esc(meName() || 'Me') + '">' + esc(meName() || 'Me') + '</option><option value="' + esc(partnerName()) + '"' + (row && String(row['Paid By'] || '').trim().toLowerCase() === partnerName().toLowerCase() ? ' selected' : '') + '>' + esc(partnerName()) + '</option></select></div><div><label class="f">Split</label><select id="f_split"><option value="">Just the payer</option><option value="Shared"' + (row && /^shared$/i.test(String(row['Split'] || '').trim()) ? ' selected' : '') + '>Shared 50/50</option><option value="' + esc(meName() || 'Me') + '"' + (row && String(row['Split'] || '').trim().toLowerCase() === (meName() || 'me').toLowerCase() ? ' selected' : '') + '>Only mine</option><option value="' + esc(partnerName()) + '"' + (row && String(row['Split'] || '').trim().toLowerCase() === partnerName().toLowerCase() ? ' selected' : '') + '>Only ' + esc(partnerName()) + '\'s</option></select></div></div>' : '') +
+    (coupleOn() ? (() => { const sel = (v, cur) => canonPerson(cur) === v ? ' selected' : '', pb = row ? row['Paid By'] : '', sp = row ? row['Split'] : '', O = (v, l, c) => '<option value="' + esc(v) + '"' + c + '>' + esc(l) + '</option>';
+      return '<div class="two"><div><label class="f">Paid by</label><select id="f_paid">' + O(meId(), meName() || 'Me', sel(meId(), pb || meId())) + O(partnerEmail(), partnerName(), sel(partnerEmail(), pb)) + '</select></div><div><label class="f">Split</label><select id="f_split">' + O('', 'Just the payer', sp ? '' : ' selected') + O('Shared', 'Shared 50/50', sel('Shared', sp)) + O(meId(), 'Only mine', sel(meId(), sp)) + O(partnerEmail(), 'Only ' + partnerName() + '\'s', sel(partnerEmail(), sp)) + '</select></div></div>'; })() : '') +
     '<label class="f">Tag</label><input type="text" id="f_tag" value="' + esc(v.Tag) + '" placeholder="separate with ;" data-input="tagInput"><div class="chips" id="tagSug"></div>' +
     '<div class="err" id="f_err"></div>' +
     '<div class="btnrow">' + (edit ? '<button type="button" class="btn dan" data-a="delExp">Delete</button><button type="button" class="btn" data-a="dupExp">Duplicate</button>' : '') + '<span class="grow"></span>' + (!edit ? '<button type="button" class="btn" data-a="saveExp" data-more="1">Save + another</button>' : '') + '<button type="submit" class="btn pri">Save</button></div></form>', true);
@@ -1301,7 +1438,7 @@ function openAccount(i) {
     '<label class="f">Name <small>(must be unique)</small></label><input type="text" id="a_name" value="' + esc(a ? a.name : '') + '" placeholder="e.g. DBS Savings SGD">' +
     '<div class="two"><div><label class="f">Country</label><input type="text" id="a_country" list="dl_country" value="' + esc(a ? a.country : '') + '"></div><div><label class="f">Bank</label><input type="text" id="a_bank" list="dl_bank" value="' + esc(a ? a.bank : '') + '"></div></div>' +
     '<div class="two"><div><label class="f">Type</label><input type="text" id="a_type" list="dl_type" data-change="accType" value="' + esc(a ? a.type : '') + '" placeholder="Savings, Cash…"></div><div><label class="f">Currency</label>' + combo('a_cur', curItems(curs), a ? a.cur : D.defaultCur) + '</div></div>' +
-    '<label class="f">Owner</label><select id="a_owner"><option value="">Mine</option><option value="Shared"' + (a && /^shared$/i.test(a.owner) ? ' selected' : '') + '>Shared</option>' + (partnerName() ? '<option value="' + esc(partnerName()) + '"' + (a && a.owner.toLowerCase() === partnerName().toLowerCase() ? ' selected' : '') + '>' + esc(partnerName()) + '\'s</option>' : '') + '</select>' +
+    '<label class="f">Owner</label><select id="a_owner"><option value="">Mine</option><option value="Shared"' + (a && canonPerson(a.owner) === 'Shared' ? ' selected' : '') + '>Shared</option>' + (coupleOn() ? '<option value="' + esc(partnerEmail()) + '"' + (a && canonPerson(a.owner) === partnerEmail() ? ' selected' : '') + '>' + esc(partnerName()) + '\'s</option>' : '') + '</select>' +
     '<label class="f">Kind</label><div class="seg" id="a_kindSeg"><button type="button" class="' + (a && a.debt ? '' : 'on') + '" data-a="accKind" data-v="Asset">Asset <small>(money you have)</small></button><button type="button" class="' + (a && a.debt ? 'on' : '') + '" data-a="accKind" data-v="Debt">Debt <small>(card, loan: money you owe)</small></button></div>' +
     '<label class="f" id="a_inLbl">Expected money in per month <small>(optional, for the forecast)</small></label><input type="text" inputmode="decimal" id="a_in" value="' + esc(a && a.monthlyIn ? String(a.monthlyIn) : '') + '" placeholder="0">' +
     '<label class="f">Note</label><input type="text" id="a_note" value="' + esc(a ? a.note : '') + '">' +
@@ -1760,6 +1897,12 @@ const ACTIONS = {
   ceDelMove: () => { const to = cbVal('ce_move'); if (!to) { ceSync(); CE.err = 'Pick the subcategory to move the expenses to'; renderCatEditor(false); return; } ceFinishAll('move', to); },
   ceArchCat: () => ceFinishAll('archive'),
   ceFlow: t => { ceSync(); CE.flow = t.dataset.v; $$('#ce_flowSeg button').forEach(b => b.classList.toggle('on', b === t)); },
+  emailEdit: () => { if (!confirm('Change your partner\'s email? Their shared files will be matched by the new address.')) return; UI.emailEdit = true; renderPage(); const el = $('#partner_email'); if (el) { el.readOnly = false; el.focus(); } },
+  setWho: t => { UI.who = t.dataset.v; LS.set('who', UI.who); renderPage(); },
+  coupleCreate: () => coupleCreateFolder(),
+  coupleConnect: () => coupleConnect(),
+  coupleSyncNow: async () => { await syncAll({ force: true }); toast('Checked the shared folder'); },
+  coupleOff: () => { if (!confirm('Disconnect from the shared folder? Your own data is not touched, and the files already in the shared folder stay there.')) return; setSet('shared_folder_id', ''); PART.expenses = []; PART.accounts = []; PART.balances = []; PART.md5 = {}; PART.at = 0; savePartner(); derive(); render(); },
   ceSave: () => { ceSync(); const er = ceValidate(); if (er) { CE.err = er; renderCatEditor(false); return; } ceApply(); },
   defCur: t => { S.currencies.tbl.rows.forEach(r => { r['Default'] = r['Currency'].toUpperCase() === t.dataset.cur ? 'Y' : ''; }); commit('currencies'); },
   addCur: () => {
@@ -1833,7 +1976,11 @@ const ACTIONS = {
 };
 function moveWidget(k, d) { const w = D.widgets.slice(), i = w.indexOf(k), j = i + d; if (i < 0 || j < 0 || j >= w.length) return; [w[i], w[j]] = [w[j], w[i]]; setSet('widgets', w.join(',')); }
 const CHANGES = {
-  coupleName: t => { setSet(t.dataset.k, t.value.trim()); },
+  coupleName: t => {
+    let v = t.value.trim();
+    if (t.dataset.k === 'partner_email') { v = v.toLowerCase(); if (v && !/^\S+@\S+\.\S+$/.test(v)) { toast('That does not look like an email address'); return; } UI.emailEdit = false; }
+    setSet(t.dataset.k, v); if (t.dataset.k === 'partner_email') { derive(); render(); }
+  },
   planCalc: () => planCalc(),
   planRow: t => { const r = PLAN.rows[Number(t.dataset.k)]; if (r) { r[t.dataset.f] = t.value; planCalc(); } },
   payType: t => { const row = S.payment_types.tbl.rows.find(r => r['Payment Type'] === t.dataset.p); if (row) { row['Type'] = t.value; commit('payment_types'); } },
@@ -1976,6 +2123,7 @@ async function boot() {
   try { await idb.open(); } catch (e) { setTimeout(() => log('error', 'store', 'Local storage (IndexedDB) is unavailable - data will only live in Drive and this session', e.message), 0); }
   for (const n of Object.keys(FILES)) await loadLocal(n);
   seedIncomeOnce();
+  await loadPartner();
   derive();
   LOCK.locked = lockOn() && lockHasPin();
   UI.page = PAGES[location.hash.replace(/^#\/?/, '')] ? location.hash.replace(/^#\/?/, '') : 'dashboard';

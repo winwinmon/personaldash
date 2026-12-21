@@ -27,14 +27,16 @@ function makeDrive() {
     if ((mm = /\/drive\/v3\/files\/([^?]+)\?alt=media/.exec(url))) return resp(files.get(mm[1]).text);
     if (/\/drive\/v3\/files\?q=/.test(url)) {
       const q = decodeURIComponent(/q=([^&]+)/.exec(url)[1]);
-      if (q.includes('vnd.google-apps.folder')) return resp({ files: [...files.values()].filter(f => f.mime === 'application/vnd.google-apps.folder' && f.name === 'PersonalDashboard').map(f => ({ id: f.id, name: f.name })) });
+      if (q.includes('vnd.google-apps.folder')) { const nm = /name='([^']+)'/.exec(q)[1]; return resp({ files: [...files.values()].filter(f => f.mime === 'application/vnd.google-apps.folder' && f.name === nm).map(f => ({ id: f.id, name: f.name })) }); }
       const pid = /'([^']+)' in parents/.exec(q)[1];
       return resp({ files: [...files.values()].filter(f => f.parent === pid).sort((a, b) => a.created - b.created).map(f => ({ id: f.id, name: f.name, md5Checksum: f.md5 })) });
     }
+    if ((mm = /\/drive\/v3\/files\/([^?\/]+)\?fields=/.exec(url)) && m === 'GET') { const f = files.get(mm[1]); return f ? resp({ id: f.id, name: f.name, mimeType: f.mime }) : resp('not found', 404); }
     if (/\/drive\/v3\/files\?fields=id/.test(url) && m === 'POST') { const meta = JSON.parse(opts.body); const f = mk(meta.name, '', null, meta.mimeType); return resp({ id: f.id }); }
+    if (/\/permissions/.test(url) && m === 'POST') { drive.shares.push(JSON.parse(opts.body)); return resp({ id: 'perm' + drive.shares.length }); }
     return resp('not found', 404);
   };
-  const drive = { files, fetchStub, calls: [], offline: false, byName: n => [...files.values()].find(f => f.name === n), setText(n, t) { const f = drive.byName(n); f.text = t; f.md5 = md5(t); } };
+  const drive = { files, fetchStub, shares: [], add: (n, t, p) => mk(n, t, p, 'text/csv'), calls: [], offline: false, byName: n => [...files.values()].find(f => f.name === n), setText(n, t) { const f = drive.byName(n); f.text = t; f.md5 = md5(t); } };
   return drive;
 }
 
@@ -813,19 +815,67 @@ function makeDrive() {
     csv('expenses').splice(csv('expenses').findIndex(r => r['Subcategory'] === 'Salary' && r['Amount'] === '5000'), 1); L().commit('expenses'); await sleep(20);
     // couple
     await go('#/settings'); ok(!!$('#me_name') && !!$('#partner_name'), 'couple: names can be set in Settings');
-    $('#me_name').value = 'Alice'; ev($('#me_name'), 'change'); $('#partner_name').value = 'Bob'; ev($('#partner_name'), 'change'); await sleep(30);
-    ok(L().S.settings.tbl.rows.some(r => r.Key === 'partner_name' && r.Value === 'Bob'), 'couple: names saved in settings.csv');
+    ok(!!$('#me_email') && /@/.test($('#me_email').value), 'couple: my own Google account is read from Drive and shown', $('#me_email').value);
+    $('#me_name').value = 'Alice'; ev($('#me_name'), 'change'); $('#partner_email').value = 'Bob@Example.com'; ev($('#partner_email'), 'change'); await sleep(30);
+    $('#partner_name').value = 'Chou Bubu'; ev($('#partner_name'), 'change'); await sleep(30);
+    ok(L().S.settings.tbl.rows.some(r => r.Key === 'partner_email' && r.Value === 'bob@example.com') && L().S.settings.tbl.rows.some(r => r.Key === 'partner_name' && r.Value === 'Chou Bubu'), 'couple: partner email (lower-cased) and a nickname are saved in settings.csv');
+    ok($('#partner_email').readOnly && !!$('[data-a=emailEdit]'), 'couple: the partner email is read-only after it is saved, with a Change button');
+    L().ACTIONS.emailEdit(); await sleep(20); ok(!$('#partner_email').readOnly, 'couple: Change makes the email editable again');
+    $('#partner_email').value = 'bob@example.com'; ev($('#partner_email'), 'change'); await sleep(20); ok($('#partner_email').readOnly, 'couple: locked again after saving');
     L().ACTIONS.addExp(); await sleep(30);
     ok(!!$('#f_paid') && !!$('#f_split'), 'couple: expense form offers Paid by and Split once a partner is set');
-    setv('#f_amt', '80'); setv('#f_sub', sub0); $('#f_paid').value = 'Bob'; $('#f_split').value = 'Shared'; ev($('#expForm'), 'submit'); await sleep(30);
-    const cr = csv('expenses').find(r => r['Paid By'] === 'Bob' && r['Split'] === 'Shared');
+    setv('#f_amt', '80'); setv('#f_sub', sub0); $('#f_paid').value = 'bob@example.com'; $('#f_split').value = 'Shared'; ev($('#expForm'), 'submit'); await sleep(30);
+    const cr = csv('expenses').find(r => r['Paid By'] === 'bob@example.com' && r['Split'] === 'Shared');
     ok(!!cr && cr['Amount'] === '80', 'couple: Paid By and Split are stored on the expense', cr && [cr['Paid By'], cr['Split']]);
-    await go('#/dashboard'); ok(/Settle up/.test($('#page').textContent) && /You owe Bob/.test($('#page').textContent), 'couple: settle-up card says what you owe', $('#page').textContent.match(/Settle up.{0,80}/));
+    await go('#/dashboard'); ok(/Settle up/.test($('#page').textContent) && /You owe Chou Bubu/.test($('#page').textContent), 'couple: settle-up card uses the nickname I gave my partner', $('#page').textContent.match(/Settle up.{0,80}/));
     csv('accounts').push(Object.assign(L().blankRow('accounts'), { 'Name': 'Joint Fund', 'Type': 'Savings', 'Currency': L().D.defaultCur, 'Active': 'Yes', 'Owner': 'Shared' })); L().commit('accounts'); await sleep(30);
     await go('#/assets'); ok(/By owner/.test($('#page').textContent) && /Shared/.test($('#page').textContent), 'couple: Assets shows a By owner card for shared accounts');
-    L().ACTIONS.addAcc(); await sleep(30); ok(!!$('#a_owner') && [...$('#a_owner').options].some(o => o.value === 'Bob'), 'couple: account form has an Owner choice'); L().ACTIONS.closeSheet(); await sleep(30);
+    L().ACTIONS.addAcc(); await sleep(30); ok(!!$('#a_owner') && [...$('#a_owner').options].some(o => o.value === 'bob@example.com' && /Chou Bubu/.test(o.textContent)), 'couple: account form has an Owner choice'); L().ACTIONS.closeSheet(); await sleep(30);
     csv('accounts').splice(csv('accounts').findIndex(r => r['Name'] === 'Joint Fund'), 1); csv('expenses').splice(csv('expenses').indexOf(cr), 1);
-    L().S.settings.tbl.rows.forEach(r => { if (r.Key === 'partner_name') r.Value = ''; }); L().commit('accounts'); L().commit('expenses'); L().commit('settings'); await sleep(30);
+    L().S.settings.tbl.rows.forEach(r => { if (r.Key === 'partner_name' || r.Key === 'partner_email') r.Value = ''; }); L().commit('accounts'); L().commit('expenses'); L().commit('settings'); await sleep(30);
+    // couple: shared folder
+    await go('#/settings'); $('#partner_email').readOnly = false; $('#partner_email').value = 'bob@example.com'; ev($('#partner_email'), 'change'); await sleep(30);
+    await go('#/dashboard'); await go('#/settings'); ok(!!$('[data-a=coupleCreate]'), 'couple: Settings offers to create a shared folder once the partner email is set');
+    click('[data-a=coupleCreate]'); await sleep(400);
+    const sf = drive.byName('PersonalDash-shared');
+    ok(!!sf && drive.shares.length === 1 && drive.shares[0].emailAddress === 'bob@example.com' && drive.shares[0].role === 'writer', 'couple: shared folder created and shared with the partner as editor', drive.shares);
+    ok(L().S.settings.tbl.rows.some(r => r.Key === 'shared_folder_id' && r.Value === sf.id), 'couple: shared folder id saved in settings.csv');
+    await L().syncAll({ force: true }); await sleep(100);
+    const mine = ['expenses', 'accounts', 'balances'].map(n => drive.byName('me-example-com__' + n + '.csv'));
+    ok(mine.every(f => f && f.parent === sf.id), 'couple: my expenses, accounts and balances are published into the shared folder under my email', mine.map(f => f && f.name));
+    const nCalls = drive.calls.length; await L().syncAll({ force: true }); await sleep(60);
+    ok(!drive.calls.slice(nCalls).some(c => /^(POST|PATCH) .*upload/.test(c)), 'couple: nothing is re-uploaded when nothing changed', drive.calls.slice(nCalls));
+    ok(!L().D.pexp.length, 'couple: no partner data yet before the partner publishes');
+    const ECOLS = w.Core.FILES.expenses.cols, ACOLS = w.Core.FILES.accounts.cols, BCOLS = w.Core.FILES.balances.cols;
+    const brow = (cols, o) => cols.map(c => o[c] || '');
+    const bx = w.Core.toText(ECOLS, [Object.assign(L().blankRow('expenses'), { 'Date': w.Core.today(), 'Category': 'Food', 'Subcategory': sub0, 'Currency': L().D.defaultCur, 'Amount': '60', 'Split': 'Shared', 'ID': 'bx1' }), Object.assign(L().blankRow('expenses'), { 'Date': w.Core.today(), 'Subcategory': 'Salary', 'Currency': L().D.defaultCur, 'Amount': '3000', 'ID': 'bx2' })]);
+    drive.add('bob-example-com__expenses.csv', bx, sf.id);
+    drive.add('bob-example-com__accounts.csv', w.Core.toText(ACOLS, [{ 'Name': 'Bob Bank', 'Type': 'Savings', 'Currency': L().D.defaultCur, 'Active': 'Yes' }]), sf.id);
+    drive.add('bob-example-com__balances.csv', w.Core.toText(BCOLS, [{ 'Month': w.Core.ymOf(w.Core.today()), 'Account': 'Bob Bank', 'Amount': '1000' }]), sf.id);
+    await L().syncAll({ force: true }); await sleep(100);
+    ok(L().D.pexp.length === 2 && L().D.pexp.every(e => e.partner && e.payer === 'bob@example.com') && L().D.pAcc.length === 1, 'couple: the partner\'s files are found by email, with their email as payer when blank', L().D.pexp.length);
+    ok(L().D.exp.every(e => !e.partner), 'couple: partner rows never mix into my own expense list');
+    ok(L().S.expenses.tbl.rows.length === csv('expenses').length && !L().S.expenses.tbl.rows.some(r => r['ID'] === 'bx1'), 'couple: partner rows are never written into my expenses.csv');
+    await go('#/dashboard'); ok(!!$('[data-a=setWho][data-v=partner]'), 'couple: Mine / Bob / Both switch appears once partner data exists');
+    click('[data-a=setWho][data-v=both]'); await sleep(30);
+    ok(/Settle up/.test($('#page').textContent), 'couple: settle-up includes the partner\'s shared expense', $('#page').textContent.match(/Settle up.{0,100}/));
+    await go('#/expenses'); ok(/bob/i.test($('#page').textContent) && !$$('[data-a=editExp]').some(b => /bob/i.test(b.textContent)), 'couple: partner expenses show read-only (no edit button)');
+    await go('#/assets'); ok(/By owner/.test($('#page').textContent) && /bob/i.test($('#page').textContent) && /read-only/.test($('#page').textContent), 'couple: Assets lists the partner\'s accounts read-only');
+    L().ACTIONS.setWho({ dataset: { v: 'mine' } }); await sleep(10);
+    const bx2 = w.Core.toText(ECOLS, [Object.assign(L().blankRow('expenses'), { 'Date': w.Core.today(), 'Subcategory': sub0, 'Currency': L().D.defaultCur, 'Amount': '10', 'ID': 'bx3' })]);
+    drive.setText('bob-example-com__expenses.csv', bx2); await L().syncAll({ force: true }); await sleep(100);
+    ok(L().D.pexp.length === 1, 'couple: a changed partner file replaces the cached copy', L().D.pexp.length);
+    L().ACTIONS.coupleOff(); await sleep(30);
+    ok(!L().D.pexp.length && !L().S.settings.tbl.rows.some(r => r.Key === 'shared_folder_id' && r.Value), 'couple: disconnecting clears the partner data');
+    // reconnect: the app finds the shared folder by itself
+    L().ACTIONS.coupleConnect(); await sleep(300);
+    ok(L().S.settings.tbl.rows.some(r => r.Key === 'shared_folder_id' && r.Value === sf.id), 'couple: Connect finds the PersonalDash-shared folder automatically');
+    await L().syncAll({ force: true }); await sleep(80); ok(L().D.pexp.length === 1, 'couple: partner data returns after reconnecting');
+    // a stranger's files are ignored
+    drive.add('mallory-evil-com__expenses.csv', bx, sf.id); await L().syncAll({ force: true }); await sleep(60);
+    ok(L().D.pexp.every(e => e.payer === 'bob@example.com') && L().D.pexp.length === 1, 'couple: files from other emails are ignored');
+    L().ACTIONS.coupleOff(); await sleep(20);
+    L().S.settings.tbl.rows.forEach(r => { if (r.Key === 'partner_name' || r.Key === 'partner_email') r.Value = ''; }); L().commit('settings'); await sleep(20);
     ok(true, 'phase 4 UI flow completed without throwing');
     csv('accounts').splice(n0, 1); L().commit('accounts'); await sleep(20);
   }
