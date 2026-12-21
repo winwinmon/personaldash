@@ -10,7 +10,8 @@
 <label>Shared folder id (filled in automatically by step 1 or 3; person A can paste it for person B)</label><input id="fid" placeholder="folder id">
 <h2>Person A (creates and shares)</h2>
 <label>Partner's Google email</label><input id="mail" placeholder="partner@gmail.com">
-<button id="create">1. Create test folder + file and share with partner</button>
+<label><input type="checkbox" id="notify" checked style="width:auto"> Send my partner an email notification (recommended: it also makes the folder show up under "Shared with me")</label><br><button id="create">1. Create test folder + file and share with partner</button>
+<button id="reshare">1b. Share the folder id below again / show who it is shared with</button>
 <h2>Person B (the partner, signed in on their own device)</h2>
 <button id="before">2. List what this app can see right now</button>
 <button id="pick">3. Pick the shared folder (and its file) in Google's picker</button>
@@ -38,8 +39,17 @@ $('#create').onclick=async()=>{ try{
   const body='--'+b+'\r\nContent-Type: application/json\r\n\r\n'+JSON.stringify(meta)+'\r\n--'+b+'\r\nContent-Type: text/csv\r\n\r\nWho,Note\r\nA,created by person A\r\n--'+b+'--';
   const file=await api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body});
   $('#fid').value=f.id; log('Created folder '+f.id+' and file '+file.id,'ok');
-  for(const id of [f.id,file.id]){ await api('https://www.googleapis.com/drive/v3/files/'+id+'/permissions?sendNotificationEmail=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'writer',emailAddress:mail})}); }
-  log('Shared the folder and the file with '+mail+' as editor. Now person B runs steps 2 to 4.','ok'); }catch(e){log('Step 1 failed: '+e.message,'bad');} };
+  await shareAndShow(f.id,mail,file.id); }catch(e){log('Step 1 failed: '+e.message,'bad');} };
+async function shareAndShow(folderId,mail,fileId){
+  const notify=$('#notify').checked, ids=[folderId].concat(fileId?[fileId]:[]);
+  for(const id of ids){
+    try{ const p=await api('https://www.googleapis.com/drive/v3/files/'+id+'/permissions?sendNotificationEmail='+notify+'&fields=id,role,emailAddress,type',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'writer',emailAddress:mail})}); log('Permission created on '+(id===folderId?'folder':'file')+': '+JSON.stringify(p),'ok'); }
+    catch(e){ log('Could NOT share '+(id===folderId?'the folder':'the file')+' with '+mail+': '+e.message,'bad'); }
+  }
+  const l=await api('https://www.googleapis.com/drive/v3/files/'+folderId+'/permissions?fields=permissions(emailAddress,role,type,displayName)');
+  log('Who the FOLDER is shared with now: '+l.permissions.map(p=>(p.emailAddress||p.type)+' ('+p.role+')').join(', '), l.permissions.some(p=>(p.emailAddress||'').toLowerCase()===mail.toLowerCase())?'ok':'bad');
+  log('Folder id: '+folderId+' (person B can paste this into the folder id box)'); $('#fid').value=folderId; }
+$('#reshare').onclick=async()=>{ try{ if(!TOKEN) throw new Error('Sign in first'); const mail=$('#mail').value.trim(), id=$('#fid').value.trim(); if(!mail||!id) throw new Error('Fill in the partner email and the folder id'); await shareAndShow(id,mail,null); }catch(e){log('Step 1b failed: '+e.message,'bad');} };
 $('#before').onclick=async()=>{ try{ if(!TOKEN) throw new Error('Sign in first');
   const r=await api("https://www.googleapis.com/drive/v3/files?q=trashed%3Dfalse&fields=files(id,name,mimeType,ownedByMe)&pageSize=50");
   log('Files visible before picking: '+r.files.length+(r.files.length?' -> '+r.files.map(f=>f.name).join(', '):''), r.files.some(f=>f.name==='PersonalDash-couple-test')?'ok':'');
