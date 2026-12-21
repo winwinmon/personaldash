@@ -6,7 +6,8 @@
 <p>Checks whether a second Google account can read and write files that the first account created in Drive, using only the narrow <code>drive.file</code> permission and Google's file picker. Nothing here touches your PersonalDashboard folder. It makes its own folder <b>PersonalDash-couple-test</b>. Steps and meaning of results: docs/COUPLE_TEST.md.</p>
 <label>Google API key (see docs/COUPLE_TEST.md, step 1)</label><input id="key" placeholder="AIza...">
 <label>Google Cloud project number</label><input id="proj" placeholder="the number shown on your Cloud Console home page">
-<button id="signin">Sign in with Google</button> <span id="who"></span>
+<label><input type="checkbox" id="full" style="width:auto"> Use the FULL Drive permission for this run (test of the alternative; both people must tick it and sign in again)</label><br><button id="signin">Sign in with Google</button> <span id="who"></span>
+<label>Shared folder id (filled in automatically by step 1 or 3; person A can paste it for person B)</label><input id="fid" placeholder="folder id">
 <h2>Person A (creates and shares)</h2>
 <label>Partner's Google email</label><input id="mail" placeholder="partner@gmail.com">
 <button id="create">1. Create test folder + file and share with partner</button>
@@ -14,6 +15,8 @@
 <button id="before">2. List what this app can see right now</button>
 <button id="pick">3. Pick the shared folder (and its file) in Google's picker</button>
 <button id="after">4. Read the folder, read the file, write to the file</button>
+<button id="mk">5. Create my own file inside the shared folder (person B)</button>
+<button id="ls">6. List the shared folder's files by folder id (person A: do you see B's file?)</button>
 <h2>Results</h2><pre id="log">Waiting.</pre>
 <script src="../js/config.js"></script>
 <script src="https://accounts.google.com/gsi/client"></script>
@@ -26,15 +29,15 @@ $('#log').textContent='';
 if(!CLIENT) log('No Client ID found in js/config.js. Open this page from your PersonalDash site (same address, /tools/couple-test.html).','bad');
 const api=async(url,o)=>{ const r=await fetch(url,Object.assign({},o,{headers:Object.assign({Authorization:'Bearer '+TOKEN},o&&o.headers)})); const t=await r.text(); if(!r.ok) throw new Error(r.status+' '+t.slice(0,300)); try{return JSON.parse(t)}catch(e){return t} };
 $('#signin').onclick=()=>{ if(!CLIENT) return;
-  google.accounts.oauth2.initTokenClient({client_id:CLIENT,scope:'https://www.googleapis.com/auth/drive.file',callback:async r=>{ if(r.error){log('Sign-in failed: '+r.error,'bad');return;} TOKEN=r.access_token;
-    try{ const a=await api('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)'); $('#who').textContent=a.user.emailAddress; log('Signed in as '+a.user.emailAddress,'ok'); }catch(e){log(e.message,'bad');} }}).requestAccessToken(); };
+  google.accounts.oauth2.initTokenClient({client_id:CLIENT,scope:$('#full').checked?'https://www.googleapis.com/auth/drive':'https://www.googleapis.com/auth/drive.file',callback:async r=>{ if(r.error){log('Sign-in failed: '+r.error,'bad');return;} TOKEN=r.access_token;
+    try{ const a=await api('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,displayName)'); $('#who').textContent=a.user.emailAddress; log('Signed in as '+a.user.emailAddress+' with the '+($('#full').checked?'FULL Drive':'narrow drive.file')+' permission','ok'); }catch(e){log(e.message,'bad');} }}).requestAccessToken(); };
 $('#create').onclick=async()=>{ try{
   if(!TOKEN) throw new Error('Sign in first'); const mail=$('#mail').value.trim(); if(!mail) throw new Error('Enter the partner email');
   const f=await api('https://www.googleapis.com/drive/v3/files?fields=id,name',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'PersonalDash-couple-test',mimeType:'application/vnd.google-apps.folder'})});
   const b='----ct'+Date.now(); const meta={name:'shared_test.csv',parents:[f.id],mimeType:'text/csv'};
   const body='--'+b+'\r\nContent-Type: application/json\r\n\r\n'+JSON.stringify(meta)+'\r\n--'+b+'\r\nContent-Type: text/csv\r\n\r\nWho,Note\r\nA,created by person A\r\n--'+b+'--';
   const file=await api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body});
-  log('Created folder '+f.id+' and file '+file.id,'ok');
+  $('#fid').value=f.id; log('Created folder '+f.id+' and file '+file.id,'ok');
   for(const id of [f.id,file.id]){ await api('https://www.googleapis.com/drive/v3/files/'+id+'/permissions?sendNotificationEmail=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'writer',emailAddress:mail})}); }
   log('Shared the folder and the file with '+mail+' as editor. Now person B runs steps 2 to 4.','ok'); }catch(e){log('Step 1 failed: '+e.message,'bad');} };
 $('#before').onclick=async()=>{ try{ if(!TOKEN) throw new Error('Sign in first');
@@ -45,9 +48,12 @@ $('#pick').onclick=()=>{ try{ if(!TOKEN) throw new Error('Sign in first'); const
   try{localStorage.setItem('ct_key',key);localStorage.setItem('ct_proj',proj);}catch(e){}
   gapi.load('picker',()=>{
     const folders=new google.picker.DocsView(google.picker.ViewId.FOLDERS).setSelectFolderEnabled(true).setIncludeFolders(true).setOwnedByMe(false);
-    const files=new google.picker.DocsView(google.picker.ViewId.DOCS).setIncludeFolders(true).setOwnedByMe(false).setMimeTypes('text/csv');
-    new google.picker.PickerBuilder().addView(folders).addView(files).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(TOKEN).setDeveloperKey(key).setAppId(proj)
-      .setCallback(d=>{ if(d.action==='picked'){ PICKED=d.docs.map(x=>({id:x.id,name:x.name,mime:x.mimeType})); log('Picked: '+PICKED.map(x=>x.name+' ('+x.mime.split('.').pop()+')').join(', '),'ok'); } else if(d.action==='cancel') log('Picker cancelled'); }).build().setVisible(true); }); }catch(e){log('Step 3 failed: '+e.message,'bad');} };
+    const files=new google.picker.DocsView(google.picker.ViewId.DOCS).setIncludeFolders(true).setOwnedByMe(false);
+    const inside=$('#fid').value.trim()?new google.picker.DocsView(google.picker.ViewId.DOCS).setParent($('#fid').value.trim()).setIncludeFolders(false):null;
+    const anyv=new google.picker.DocsView(google.picker.ViewId.DOCS).setIncludeFolders(true);
+    const pb=new google.picker.PickerBuilder().addView(folders).addView(files); if(inside) pb.addView(inside); pb.addView(anyv);
+    pb.enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(TOKEN).setDeveloperKey(key).setAppId(proj)
+      .setCallback(d=>{ if(d.action==='picked'){ PICKED=d.docs.map(x=>({id:x.id,name:x.name,mime:x.mimeType})); const pf0=PICKED.find(x=>/folder/.test(x.mime)); if(pf0) $('#fid').value=pf0.id; log('Picked: '+PICKED.map(x=>x.name+' ('+x.mime.split('.').pop()+')').join(', '),'ok'); } else if(d.action==='cancel') log('Picker cancelled'); }).build().setVisible(true); }); }catch(e){log('Step 3 failed: '+e.message,'bad');} };
 $('#after').onclick=async()=>{ try{ if(!TOKEN) throw new Error('Sign in first'); if(!PICKED.length) throw new Error('Pick the folder and/or file in step 3 first');
   const folder=PICKED.find(x=>/folder/.test(x.mime)), pf=PICKED.find(x=>x.name==='shared_test.csv');
   if(folder){ const m=await api('https://www.googleapis.com/drive/v3/files/'+folder.id+'?fields=id,name,capabilities(canAddChildren,canEdit)'); log('Folder metadata readable: '+m.name+', canAddChildren='+m.capabilities.canAddChildren,'ok');
@@ -57,4 +63,10 @@ $('#after').onclick=async()=>{ try{ if(!TOKEN) throw new Error('Sign in first');
   const txt=await api('https://www.googleapis.com/drive/v3/files/'+file.id+'?alt=media'); log('Read the file: '+JSON.stringify(txt),'ok');
   await api('https://www.googleapis.com/upload/drive/v3/files/'+file.id+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'text/csv'},body:txt+'\r\nB,written by person B at '+new Date().toISOString()}); log('Wrote to the file as the second account.','ok');
   const again=await api('https://www.googleapis.com/drive/v3/files/'+file.id+'?alt=media'); log('Read back: '+JSON.stringify(again),'ok'); }catch(e){log('Step 4 failed: '+e.message,'bad');} };
+$('#mk').onclick=async()=>{ try{ if(!TOKEN) throw new Error('Sign in first'); const id=$('#fid').value.trim(); if(!id) throw new Error('Folder id is empty (pick the folder first)');
+  const b='----ct'+Date.now(), meta={name:'from_B_'+Date.now()+'.csv',parents:[id],mimeType:'text/csv'};
+  const body='--'+b+'\r\nContent-Type: application/json\r\n\r\n'+JSON.stringify(meta)+'\r\n--'+b+'\r\nContent-Type: text/csv\r\n\r\nWho,Note\r\nB,created by person B\r\n--'+b+'--';
+  const f=await api('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body}); log('Created '+f.name+' inside the shared folder as this account. Now person A presses step 6.','ok'); }catch(e){log('Step 5 failed: '+e.message,'bad');} };
+$('#ls').onclick=async()=>{ try{ if(!TOKEN) throw new Error('Sign in first'); const id=$('#fid').value.trim(); if(!id) throw new Error('Folder id is empty');
+  const ch=await api("https://www.googleapis.com/drive/v3/files?q='"+id+"'+in+parents+and+trashed%3Dfalse&fields=files(id,name,ownedByMe)"); log('Files in the folder visible to this account: '+ch.files.length+(ch.files.length?' -> '+ch.files.map(f=>f.name+(f.ownedByMe?' (mine)':' (other person)')).join(', '):''), ch.files.length?'ok':'bad'); }catch(e){log('Step 6 failed: '+e.message,'bad');} };
 </script></body></html>

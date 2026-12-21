@@ -20,3 +20,9 @@ Question answered: can your partner's PersonalDash read and write files that you
 - Reads or writes fail with 403 or 404: the narrow permission is not enough. Options: the full Drive permission (works for two test users, but the app could then see your whole Drive) or Supabase.
 
 I could not run this against Google from my side, so the page is untested. If it errors on something obvious, send me the error text.
+
+## Round 2 (after the first run showed the folder can be picked but its files are not visible)
+Run in two passes. In both, A presses **1** once (new folder), B presses **2, 3** (try picking the file too, from the tab that lists files inside the folder), then **5**, and A presses **6**.
+- **Pass 1, narrow permission (default):** does A see B's file in step 6? And can the picker select the CSV itself?
+- **Pass 2, full permission:** both tick "Use the FULL Drive permission", sign in again, and repeat steps 2, 4, 5, 6. The expected result is that B sees the folder's files without picking anything.
+The full permission lets the app read and change everything in that Google Drive, not just its own files. For a private app with only the two of you as test users that is a defensible trade-off, but it is a real one.
