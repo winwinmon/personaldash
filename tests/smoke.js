@@ -55,6 +55,7 @@ function makeDrive() {
   const click = el => { if (typeof el === 'string') el = $(el); if (!el) throw new Error('click: missing element'); el.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); };
   const cbpick = (el, v) => { el.dispatchEvent(new w.FocusEvent('focusin', { bubbles: true })); el.value = v; ev(el, 'input'); const opts = $$('#' + el.id + '_l .cb-o'); const o = opts.find(x => x.textContent.trim().toLowerCase() === String(v).toLowerCase()) || opts[0]; if (!o) throw new Error('no option for ' + v); click(o); };
   const setv = (sel, v, type = 'input') => { const el = $(sel); if (!el) throw new Error('missing ' + sel); if (el.classList.contains('cb-in')) return cbpick(el, v); el.value = v; ev(el, type); if (type === 'input') ev(el, 'change'); };
+  const Core_eom = ym => { const [y, m] = ym.split('-').map(Number); return ym + '-' + String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0'); };
   const L = () => w.PersonalDash;
   const csv = name => L().S[name].tbl.rows;
   await sleep(300);
@@ -310,6 +311,78 @@ function makeDrive() {
   $('#snapYM').value = '2026-11'; click('[data-a=snapshotFx]'); await sleep(10);
   ok(L().D.fx.hist.SGD['2026-11'].rate === 14200 && L().S.fx_history.tbl.rows.some(r => r.Date === '2026-11-30'), 'snapshot writes month-end rates dated last day of month');
 
+  /* ---- FX: both directions typed by hand + month grid ---- */
+  ok(!!$('[data-change=fxCur][data-f=s][data-cur=IDR]') && !!$('[data-change=fxCur][data-f=s][data-cur=THB]') && !$('[data-change=fxCur][data-f=s][data-cur=SGD]') && !$('[data-change=fxCur][data-f=i][data-cur=IDR]'), 'FX: every currency has its own SGD rate box (SGD and IDR fixed against themselves)');
+  setv('[data-change=fxCur][data-f=s][data-cur=IDR]', '0.00007', 'change'); setv('[data-change=fxCur][data-f=s][data-cur=THB]', '0.04', 'change'); await sleep(10);
+  const nowYM = L().D.nowYM;
+  ok(L().D.fx.factor('IDR', 'SGD', nowYM).f === 0.00007 && L().D.fx.factor('SGD', 'IDR', nowYM).f === 14200 && L().D.fx.factor('THB', 'SGD', nowYM).f === 0.04, 'FX: IDR->SGD and THB->SGD use the number you typed, not a forced inverse');
+  ok(Math.abs(L().D.fx.factor('THB', 'IDR', nowYM).f - L().D.fx.cur.THB) < 1e-9 && Math.abs(L().D.fx.factor('THB', 'KRW', nowYM).f - L().D.fx.cur.THB / L().D.fx.cur.KRW) < 1e-9, 'FX: to-IDR rate used for IDR, other pairs worked out through IDR');
+  ok(L().S.fx_current.tbl.rows.find(r => r.Currency === 'THB')['Rate to SGD'] === '0.04', 'FX: Rate to SGD saved in fx_current.csv');
+  setv('[data-change=fxCur][data-f=s][data-cur=THB]', '', 'change'); await sleep(10); ok(!L().D.fx.curS.THB, 'FX: clearing the SGD box falls back to the worked-out rate');
+  setv('[data-k=fxTo]', 'SGD', 'change'); await sleep(10);
+  const gridYM = L().UI.fxYear + '-03';
+  ok(!!$('[data-change=fxCell][data-cur=THB][data-ym="' + gridYM + '"]') && /Jan/.test($('.fxgrid').textContent) && /Dec/.test($('.fxgrid').textContent), 'FX: history grid has currencies as rows and months as columns');
+  setv('[data-change=fxCell][data-cur=THB][data-ym="' + gridYM + '"]', '0.0391', 'change'); await sleep(10);
+  ok(L().D.fx.hist.THB[gridYM].rateS === 0.0391 && L().D.fx.factor('THB', 'SGD', gridYM).f === 0.0391 && L().S.fx_history.tbl.rows.some(r => r.Currency === 'THB' && r.Date === Core_eom(gridYM) && r['Rate to SGD'] === '0.0391'), 'FX: a grid cell logs the month-end SGD rate');
+  setv('[data-k=fxTo]', 'IDR', 'change'); await sleep(10);
+  setv('[data-change=fxCell][data-cur=THB][data-ym="' + gridYM + '"]', '545', 'change'); await sleep(10);
+  ok(L().D.fx.hist.THB[gridYM].rate === 545 && L().D.fx.hist.THB[gridYM].rateS === 0.0391, 'FX: IDR and SGD values of the same month sit in one history row');
+  setv('[data-change=fxCell][data-cur=THB][data-ym="' + gridYM + '"]', '', 'change'); setv('[data-k=fxTo]', 'SGD', 'change'); await sleep(10);
+  setv('[data-change=fxCell][data-cur=THB][data-ym="' + gridYM + '"]', '', 'change'); await sleep(10);
+  ok(!L().S.fx_history.tbl.rows.some(r => r.Currency === 'THB' && r.Date === Core_eom(gridYM)), 'FX: clearing both boxes removes the history row');
+  setv('[data-k=fxTo]', 'IDR', 'change'); await sleep(5);
+
+  /* ---- expense form: thousands separators + payment term ---- */
+  const keepLen = {}; ['expenses', 'installments', 'installment_items', 'packages', 'accounts'].forEach(n => keepLen[n] = csv(n).length);
+  w.location.hash = '#/expenses'; await sleep(20);
+  { const f = $('[data-a=openXf]'), q = $('#q'); ok(!!f && !!q && f.parentNode === q.parentNode && (f.compareDocumentPosition(q) & 4) !== 0, 'expenses: the Filter button sits on the left of the search box'); }
+  ok(!$('[data-a=openImport]'), 'expenses: no import button on the page (moved to Import / Export)');
+  click('#fab'); await sleep(15); setv('#f_sub', 'Bus/MRT', 'change'); setv('#f_amt', '1200000');
+  ok($('#f_amt').value === '1,200,000', 'amount box groups thousands while typing', $('#f_amt').value);
+  setv('#f_amt', '1234567.891'); ok($('#f_amt').value === '1,234,567.891', 'decimals stay after the dot', $('#f_amt').value);
+  setv('#f_amt', '1200000');
+  ok(!!$('#termSeg') && $('#termSeg .on').dataset.v === 'direct', 'payment term defaults to Direct');
+  click('[data-a=termSet][data-v=inst]'); ok(!$('#termHelp').hidden && /Next: set payments/.test($('#saveMain').textContent), 'choosing Installment explains the next step');
+  const nExp0 = csv('expenses').length, nPlan0 = csv('installments').length; ev($('#expForm'), 'submit'); await sleep(25);
+  ok(!!$('#pl_name') && $('#pl_total').value === '1200000' && csv('expenses').length === nExp0, 'Installment term opens the payment plan with the total, and records nothing yet', [$('#pl_total') && $('#pl_total').value, csv('expenses').length, nExp0]);
+  click('[data-a=savePlan]'); await sleep(25);
+  ok(csv('installments').length === nPlan0 + 1 && csv('expenses').length === nExp0 + 1 && csv('installments')[nPlan0]['Total'] === '1200000', 'plan saved: first payment recorded as an expense, rest tracked as debt', [csv('installments').length, csv('expenses').length]);
+  w.location.hash = '#/packages'; await sleep(15);
+  click('[data-a=addPkg]'); await sleep(10);
+  ok(!!$('#ptermSeg') && !$('#p_inst') && !$('#p_asexp'), 'package form has one Payment term control instead of two checkboxes');
+  setv('#p_name', 'Term pkg'); setv('#p_sess', '4'); setv('#p_price', '400'); click('[data-a=pkgTerm][data-v=inst]'); click('[data-a=savePkg]'); await sleep(20);
+  ok(!!$('#pl_name') && $('#pl_name').value === 'Term pkg' && csv('packages').some(r => r.Name === 'Term pkg'), 'package with Installment term continues to the payment plan');
+  click('[data-a=savePlan]'); await sleep(25);
+  ok(csv('installments').some(r => r.Name === 'Term pkg' && r['Package ID']), 'plan is linked to the package');
+
+  /* ---- Import / Export page ---- */
+  w.URL.createObjectURL = b => { (w.__blobs = w.__blobs || []).push(b); return 'blob:x'; }; w.URL.revokeObjectURL = () => {};
+  w.HTMLAnchorElement.prototype.click = function () { (w.__dl = w.__dl || []).push(this.download); };
+  const readBlob = b => new Promise(res => { const fr = new w.FileReader(); fr.onload = () => res(fr.result); fr.readAsText(b); });
+  w.location.hash = '#/transfer'; await sleep(20);
+  { const e0 = csv('expenses'); const D1 = w.Core.parseDate(e0[0].Date); const ym = D1.slice(0, 7);
+    $('#x_from').value = ym + '-01'; ev($('#x_from'), 'change'); $('#x_to').value = ym + '-28'; ev($('#x_to'), 'change');
+    w.__dl = []; w.__blobs = []; click('[data-a=xport][data-n=expenses][data-mode=period]'); await sleep(10);
+    const want = e0.filter(r => { const d = w.Core.parseDate(r.Date); return d >= ym + '-01' && d <= ym + '-28'; }).length, txt = await readBlob(w.__blobs[0]);
+    ok(w.__dl[0] === 'expenses_' + ym + '-01_to_' + ym + '-28.csv' && w.Core.parseCSV(txt).length - 1 === want && want > 0 && want < e0.length, 'export period only contains expenses inside the range', [w.__dl[0], want, e0.length]);
+    w.__dl = []; w.__blobs = []; click('[data-a=xport][data-n=expenses][data-mode=all]'); await sleep(10);
+    ok(w.Core.parseCSV(await readBlob(w.__blobs[0])).length - 1 === e0.length && /,ID,/.test(await readBlob(w.__blobs[0])), 'export all contains every expense with its ID column');
+    click('[data-a=xPreset][data-v=year]'); ok($('#x_from').value.endsWith('-01-01') && $('#x_to').value.endsWith('-12-31'), 'period presets fill the dates'); }
+  { const n0 = csv('accounts').length;
+    click('[data-a=xImport][data-n=accounts]'); await sleep(10);
+    const inp = $('#giFile'); ok(!!inp, 'generic import sheet opens for any dataset');
+    const feed = async text => { Object.defineProperty(inp, 'files', { value: [{ text: () => Promise.resolve(text), name: 'a.csv' }], configurable: true }); ev(inp, 'change'); await sleep(15); };
+    await feed('Name,Country,Bank,Type,Currency,Note,Active,Kind,Monthly In,Owner\nImported Acc,SG,DBS,Savings,SGD,,Y,,,\n');
+    ok(/^1 row\(s\) to add/.test($('#giOut').textContent), 'generic import previews the rows', $('#giOut').textContent);
+    click('[data-a=giApply]'); await sleep(20);
+    ok(csv('accounts').length === n0 + 1 && csv('accounts').some(r => r.Name === 'Imported Acc'), 'generic import adds the new account');
+    click('[data-a=xImport][data-n=accounts]'); await sleep(10);
+    const inp2 = $('#giFile'); Object.defineProperty(inp2, 'files', { value: [{ text: () => Promise.resolve('Name,Bank\nImported Acc,UOB\n'), name: 'b.csv' }], configurable: true }); ev(inp2, 'change'); await sleep(15);
+    ok(/^0 row\(s\) to add/.test($('#giOut').textContent) && /1 already exist/.test($('#giOut').textContent), 'importing the same account again is skipped', $('#giOut').textContent);
+    click('[data-a=closeSheet]'); await sleep(10); }
+  w.location.hash = '#/more'; await sleep(15); ok(/Import \/ Export/.test($('#page').textContent), 'More menu lists Import / Export on a PC');
+  Object.keys(keepLen).forEach(n => { L().S[n].tbl.rows.length = keepLen[n]; L().commit(n, { sync: false }); }); L().S.fx_current.tbl.rows.forEach(r => { r['Rate to SGD'] = ''; }); L().commit('fx_current', { sync: false }); w.__dl = []; w.__blobs = []; await sleep(20);
+
   /* ---- trips + countdown ---- */
   w.location.hash = '#/trips'; await sleep(15); click('[data-a=addTrip]'); await sleep(5);
   const in10 = new Date(); in10.setDate(in10.getDate() + 10); const d10 = w.Core.today(in10);
@@ -439,13 +512,15 @@ function makeDrive() {
   /* ======== IMPORT ======== */
   w.URL.createObjectURL = b => { (w.__blobs = w.__blobs || []).push(b); return 'blob:x'; }; w.URL.revokeObjectURL = () => {};
   w.HTMLAnchorElement.prototype.click = function () { (w.__dl = w.__dl || []).push(this.download); };
-  ok($$('[data-a=dlTpl]').length === 3 && $$('[data-a=openImport]').length === 3, 'settings has template + import for expenses, trips, fx');
-  click('[data-a=dlTpl][data-kind=expenses]'); click('[data-a=dlTpl][data-kind=trips]'); click('[data-a=dlTpl][data-kind=fx]');
+  w.location.hash = '#/transfer'; await sleep(15);
+  ok($$('[data-a=xTpl]').length === 13 && $$('[data-a=xImport]').length === 13 && $$('[data-a=xport][data-mode=period]').length === 8, 'Import / Export page lists every dataset with template, import and export');
+  ok(!$('[data-a=openImport]') && !/Import from CSV/.test((w.location.hash = '#/settings', $('#page').textContent)), 'import was moved out of Settings');
+  w.location.hash = '#/transfer'; await sleep(15);
+  click('[data-a=xTpl][data-n=expenses]'); click('[data-a=xTpl][data-n=trips]'); click('[data-a=xTpl][data-n=fx_history]');
   ok(w.__dl.join() === 'personaldash_template_expenses.csv,personaldash_template_trips.csv,personaldash_template_fx_rates.csv' && w.__blobs.every(b => b.size > 50), 'three templates download', w.__dl);
 
-  w.location.hash = '#/expenses'; await sleep(15);
-  click('[data-a=openImport][data-kind=expenses]'); await sleep(10);
-  ok(!!$('#impFile') && /Import Expenses/.test($('.sheet').textContent), 'import sheet opens from Expenses page');
+  click('[data-a=xImport][data-n=expenses]'); await sleep(10);
+  ok(!!$('#impFile') && /Import Expenses/.test($('.sheet').textContent), 'import sheet opens from the Import / Export page');
   const nBefore = csv('expenses').length;
   const text = [
     'Date,Subcategory,Currency,Amount,Payment Type,Channel,Note,Tag',
@@ -580,7 +655,7 @@ function makeDrive() {
   click('[data-a=pkgReactivate]'); await sleep(10); ok(csv('packages')[0].Status === '', 'Reactivate brings it back');
   click('[data-a=pkgTab][data-v=active]'); await sleep(5);
   /* completes automatically, no expense when unticked */
-  const eN = csv('expenses').length; click('[data-a=addPkg]'); await sleep(5); setv('#p_name', 'Gym 2 sessions'); setv('#p_sess', '2'); const ck = $('#p_asexp'); ck.checked = false; ev(ck, 'change'); click('[data-a=savePkg]'); await sleep(15);
+  const eN = csv('expenses').length; click('[data-a=addPkg]'); await sleep(5); setv('#p_name', 'Gym 2 sessions'); setv('#p_sess', '2'); click('[data-a=pkgTerm][data-v=none]'); click('[data-a=savePkg]'); await sleep(15);
   ok(csv('packages').length === 2 && csv('expenses').length === eN && csv('packages')[1].ID.startsWith('gym-2-sessions-'), 'package without expense and without expiry');
   const gid = csv('packages')[1].ID; const gym = () => L().D.pkgs.find(p => p.id === gid);
   const gymCard = () => [...doc.querySelectorAll('.pkg')].find(c => /Gym 2 sessions/.test(c.textContent));
@@ -819,7 +894,7 @@ function makeDrive() {
     $('#me_name').value = 'Alice'; ev($('#me_name'), 'change'); $('#partner_email').value = 'Bob@Example.com'; ev($('#partner_email'), 'change'); await sleep(30);
     $('#partner_name').value = 'Chou Bubu'; ev($('#partner_name'), 'change'); await sleep(30);
     ok(L().S.settings.tbl.rows.some(r => r.Key === 'partner_email' && r.Value === 'bob@example.com') && L().S.settings.tbl.rows.some(r => r.Key === 'partner_name' && r.Value === 'Chou Bubu'), 'couple: partner email (lower-cased) and a nickname are saved in settings.csv');
-    ok($('#partner_email').readOnly && !!$('[data-a=emailEdit]'), 'couple: the partner email is read-only after it is saved, with a Change button');
+    ok($('#partner_email').readOnly && $('#partner_email').classList.contains('ro') && $('#me_email').classList.contains('ro') && !!$('[data-a=emailEdit]'), 'couple: the partner email is read-only after it is saved, with a Change button');
     L().ACTIONS.emailEdit(); await sleep(20); ok(!$('#partner_email').readOnly, 'couple: Change makes the email editable again');
     $('#partner_email').value = 'bob@example.com'; ev($('#partner_email'), 'change'); await sleep(20); ok($('#partner_email').readOnly, 'couple: locked again after saving');
     L().ACTIONS.addExp(); await sleep(30);

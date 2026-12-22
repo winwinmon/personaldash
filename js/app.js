@@ -3,7 +3,7 @@
 'use strict';
 const { FILES } = Core;
 const FOLDER_NAME = 'PersonalDashboard';
-const APP_VERSION = 'v7';
+const APP_VERSION = 'v8';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -11,7 +11,7 @@ const ORDER = ['settings', 'categories', 'currencies', 'payment_types', 'fx_curr
 const THEMES = [['pink', 'Pink', '#ffd4fe', '#b0179e'], ['lavender', 'Lavender', '#e3dcff', '#6a45d6'], ['sky', 'Sky', '#dbeafe', '#2563eb'], ['mint', 'Mint', '#cdf1e3', '#0b7d60'], ['peach', 'Peach', '#ffe0cf', '#c2410c'], ['night', 'Night', '#3a2442', '#ff9cf5']];
 const WIDGETS = { trip: 'Next trip countdown', summary: 'Spending summary', assets: 'Total assets', packages: 'Packages (sessions left)', trend: 'Monthly trend', categories: 'Category breakdown' };
 const NAV = [['dashboard', '🏠', 'Home'], ['expenses', '🧾', 'Expenses'], ['assets', '🏦', 'Assets'], ['packages', '🎟️', 'Packages'], ['installments', '💳', 'Installments'], ['trips', '✈️', 'Trips'], ['fx', '💱', 'FX rates'], ['data', '🗂️', 'Master data'], ['settings', '⚙️', 'Settings'], ['log', '🐞', 'Error log']];
-const SECONDARY = ['installments', 'trips', 'fx', 'data', 'settings', 'log'];
+const SECONDARY = ['installments', 'trips', 'fx', 'transfer', 'data', 'settings', 'log'];
 const EMOJI = '🍜 ☕ 🍺 🛒 🥗 🍰 🚇 🚕 🛵 ✈️ 🏨 🚢 🎮 🎬 🎵 📚 🎟️ 💄 💅 💇 🧴 🏥 🦷 💊 🏋️ 🧖 🏠 🛋️ 🧹 💡 📱 🌐 🧾 🏦 💰 📈 🎁 ❤️ 👨‍👩‍👧 🧑‍🤝‍🧑 🤝 🛍️ 👕 👟 💻 🐶 🐱 🌴 ⛽ 🔧 📄 🎓 💍 🧳 🎉 ⭐'.split(' ');
 
 /* ---------------- helpers ---------------- */
@@ -26,6 +26,10 @@ const LS = {
 const todayStr = () => Core.today();
 const ago = ts => { const s = (Date.now() - ts) / 1000; return s < 45 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
 const fmtNum = n => (isNaN(n) ? '' : Number(Number(n).toFixed(4)).toLocaleString('en-US', { maximumFractionDigits: 4 }));
+/* Amount boxes show 1,234.56 while you type (dot = decimal). plainNum() strips the commas before parsing. */
+const groupNum = s => { s = String(s == null ? '' : s).replace(/[^0-9.\-]/g, ''); const neg = s[0] === '-'; s = s.replace(/-/g, ''); const i = s.indexOf('.'); let ip = i < 0 ? s : s.slice(0, i); const fp = i < 0 ? null : s.slice(i + 1).replace(/\./g, ''); ip = ip.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ','); return (neg ? '-' : '') + ip + (fp === null ? '' : '.' + fp); };
+const plainNum = s => String(s == null ? '' : s).replace(/,/g, '');
+const isPC = () => !NATIVE && !(window.matchMedia && matchMedia('(pointer:coarse)').matches);
 function money(v, cur) {
   cur = cur || D.report;
   if (v == null || isNaN(v)) return '—';
@@ -57,7 +61,7 @@ const idb = {
 /* ---------------- state ---------------- */
 const S = {};   // per file: {tbl, dirty, rev, remoteId, baseMd5, baseText, blocked}
 const D = {};   // derived data
-const UI = { page: 'dashboard', ym: Core.ymOf(todayStr()), search: '', allMonths: false, pie: null, tripView: 'list', calYM: Core.ymOf(todayStr()), open: new Set(['md:cats']), fxAll: false, logInfo: false, filter: null, xf: { cat: '', sub: '', pay: '', cur: '', tag: '' } };
+const UI = { page: 'dashboard', ym: Core.ymOf(todayStr()), search: '', allMonths: false, pie: null, tripView: 'list', calYM: Core.ymOf(todayStr()), open: new Set(['md:cats']), fxTo: 'IDR', fxYear: Core.ymOf(todayStr()).slice(0, 4), logInfo: false, filter: null, xf: { cat: '', sub: '', pay: '', cur: '', tag: '' } };
 const SYNC = { state: 'local', last: null, running: false, queued: false, timer: null, msg: '', folderId: LS.get('folderId') };
 const AUTH = { token: null, exp: 0, tc: null, pending: null };
 const SESSION = [];     // in-memory activity (info/warn/error), newest first
@@ -260,7 +264,7 @@ function derive() {
   if (orphanUse) logOnce('warn', 'data', orphanUse + ' row(s) in package_usage.csv name a package ID that is not in packages.csv and are ignored', 'The Package column must hold the ID from packages.csv');
   // numbers that could be read two ways (1,234 -> 1234 or 1.234?)
   let amb = 0, ambEx = ''; const chk = (rows, col) => rows.forEach(r => { if (Core.isAmbiguousNum(r[col], false)) { amb++; if (!ambEx) ambEx = String(r[col]); } });
-  chk(S.expenses.tbl.rows, 'Amount'); chk(S.expenses.tbl.rows, 'Billed Amount'); chk(S.fx_current.tbl.rows, 'Rate to IDR'); chk(S.fx_history.tbl.rows, 'Rate to IDR'); chk(S.balances.tbl.rows, 'Amount'); chk(S.packages.tbl.rows, 'Price');
+  chk(S.expenses.tbl.rows, 'Amount'); chk(S.expenses.tbl.rows, 'Billed Amount'); chk(S.fx_current.tbl.rows, 'Rate to IDR'); chk(S.fx_current.tbl.rows, 'Rate to SGD'); chk(S.fx_history.tbl.rows, 'Rate to IDR'); chk(S.fx_history.tbl.rows, 'Rate to SGD'); chk(S.balances.tbl.rows, 'Amount'); chk(S.packages.tbl.rows, 'Price');
   if (D.needSync) setTimeout(() => scheduleSync(), 0);
   if (amb) logOnce('warn', 'data', amb + ' number(s) in your CSV files look ambiguous, e.g. "' + ambEx + '". A comma followed by 3 digits is read as thousands (1,234 = 1234), not as a decimal.', 'PersonalDash writes decimals with a dot. If you typed a decimal comma, change it to a dot in the CSV.');
 }
@@ -329,8 +333,11 @@ function widgetSnapshot() {
   const today = todayStr(), ym = Core.ymOf(today); let spent = 0;
   D.exp.forEach(e => { if (!e.issue && !e.inc && e.ym === ym && e.tot != null) spent += e.tot; });
   const trips = D.trips.filter(t => t.start && t.end >= today).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 3).map(t => ({ name: t.name, start: t.start, end: t.end }));
+  let tdy = 0; const byCat = new Map();
+  D.exp.forEach(e => { if (!e.issue && !e.inc && e.tot != null) { if (e.date === today) tdy += e.tot; if (e.ym === ym) byCat.set(e.cat, (byCat.get(e.cat) || 0) + e.tot); } });
+  const topC = [...byCat.entries()].sort((x, y) => y[1] - x[1])[0];
   const subs = []; D.subMap.forEach(m => { if (m.sub) subs.push(m.sub); });
-  return { v: 1, month: ym, monthLabel: Core.monthLabel(ym), spent: money(spent), trips, due: D.due.length, subs, pays: D.pays.slice(), curs: D.currencies.slice(), defCur: D.defaultCur };
+  return { v: 1, month: ym, monthLabel: Core.monthLabel(ym), spent: money(spent), day: today, today: money(tdy), top: topC ? topC[0] + ' · ' + money(topC[1]) : '', trips, due: D.due.length, subs, pays: D.pays.slice(), curs: D.currencies.slice(), defCur: D.defaultCur };
 }
 function widgetPushSoon() {
   if (!NATIVE) return;
@@ -875,9 +882,9 @@ function expensesPage() {
   const capped = list.length > 250; if (capped) list = list.slice(0, 250);
   let tot = 0, totIn = 0; list.forEach(e => { if (e.tot != null) { if (e.inc) totIn += e.tot; else tot += e.tot; } });
   const byDay = new Map(); list.forEach(e => { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date).push(e); });
-  let h = whoChips() + '<div class="toolbar">' + ((q || fa) && UI.allMonths ? '<b>All months</b>' : monthNav()) + '<span class="mut">' + list.length + ' · ' + money(tot) + (totIn ? ' <span class="ok">+' + money(totIn) + ' in</span>' : '') + '</span><button class="chip' + (fa ? ' on' : '') + '" data-a="openXf">⚙ Filter' + (fa ? ' (' + fa + ')' : '') + '</button><button class="chip" data-a="openImport" data-kind="expenses">⬆ Import CSV</button></div>' +
+  let h = whoChips() + '<div class="toolbar">' + ((q || fa) && UI.allMonths ? '<b>All months</b>' : monthNav()) + '<span class="mut">' + list.length + ' · ' + money(tot) + (totIn ? ' <span class="ok">+' + money(totIn) + ' in</span>' : '') + '</span></div>' +
     (fa ? '<div class="xfchips">' + Object.entries(UI.xf).filter(([, v]) => v).map(([k, v]) => '<button class="chip on" data-a="xfClear" data-k="' + k + '" aria-label="Remove ' + XF_LABEL[k] + ' filter">' + XF_LABEL[k] + ': ' + esc(v) + ' ✕</button>').join('') + (fa > 1 ? '<button class="chip" data-a="xfReset">Clear all</button>' : '') + '</div>' : '') +
-    '<div class="two3" style="margin-bottom:10px"><input type="search" id="q" placeholder="Search note, tag, subcategory…" value="' + esc(UI.search) + '" data-input="search"><label class="tick" style="padding:0"><input type="checkbox" data-change="allMonths"' + (UI.allMonths ? ' checked' : '') + '> all months</label></div>';
+    '<div class="srow"><button class="chip' + (fa ? ' on' : '') + '" data-a="openXf">⚙ Filter' + (fa ? ' (' + fa + ')' : '') + '</button><input type="search" id="q" placeholder="Search note, tag, subcategory…" value="' + esc(UI.search) + '" data-input="search"><label class="tick" style="padding:0;white-space:nowrap"><input type="checkbox" data-change="allMonths"' + (UI.allMonths ? ' checked' : '') + '> all months</label></div>';
   if (bad.length) h += card('⚠ Needs fixing (' + bad.length + ')', bad.map(expenseRow).join(''), 'note');
   h += '<div id="results" class="card">' + (list.length ? [...byDay.entries()].map(([d, es]) => { let s = 0, si = 0; es.forEach(e => { if (e.tot != null) { if (e.inc) si += e.tot; else s += e.tot; } }); const dt = new Date(d + 'T00:00:00'); return '<div class="dayh"><span>' + dt.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) + '</span><span>' + (s || !si ? money(s) : '') + (si ? ' <span class="ok">+' + money(si) + '</span>' : '') + '</span></div>' + es.map(expenseRow).join(''); }).join('') + (capped ? '<div class="empty">Showing the 250 newest matches. Narrow your search.</div>' : '') : '<div class="empty">No entries' + (q ? ' match.' : ' this month.') + '</div>') + '</div>';
   return h;
@@ -907,7 +914,7 @@ function tripsPage() {
   const today = todayStr(), up = D.trips.filter(t => t.end >= today), past = D.trips.filter(t => t.end < today).reverse();
   const row = t => '<button class="row" data-a="tripDetail" data-i="' + t.i + '"><span class="ico">✈️</span><span class="mid"><b>' + esc(t.name) + '</b><small>' + t.start + (t.end !== t.start ? ' → ' + t.end : '') + '</small>' + (t.note ? '<small class="note">' + esc(t.note) + '</small>' : '') + (t.budRep != null ? budgetBar(t) : t.st.n ? '<small>Spent ' + money(t.spent) + '</small>' : '') + '</span><span class="amt"><b>' + tripWhen(t, today) + '</b></span></button>';
   const cal = UI.tripView === 'cal';
-  let h = '<div class="toolbar"><h2 style="margin:0">Trips</h2><span><button class="chip" data-a="openImport" data-kind="trips">⬆ Import CSV</button> <button class="btn pri" data-a="addTrip">+ Trip</button></span></div>' +
+  let h = '<div class="toolbar"><h2 style="margin:0">Trips</h2><span><button class="btn pri" data-a="addTrip">+ Trip</button></span></div>' +
     '<div class="seg" id="tripSeg"><button class="' + (cal ? '' : 'on') + '" data-a="tripView" data-v="list">List</button><button class="' + (cal ? 'on' : '') + '" data-a="tripView" data-v="cal">Calendar</button></div>';
   if (cal) h += card('', '<div class="mnav"><button data-a="calPrev" aria-label="Previous month">‹</button><button class="mlabel" data-a="calNow">' + Core.monthLabel(UI.calYM) + '</button><button data-a="calNext" aria-label="Next month">›</button></div>' + calendarHTML(UI.calYM));
   else h += card('Upcoming', up.length ? up.map(row).join('') : '<div class="empty">Nothing planned.</div>') + (past.length ? card('Past', past.map(row).join('')) : '');
@@ -967,26 +974,46 @@ function fxMissing() {
   }
   return [...seen.entries()].map(([k, n]) => { const [ym, cur] = k.split('|'); return { ym, cur, n }; }).sort((a, b) => b.ym.localeCompare(a.ym) || a.cur.localeCompare(b.cur));
 }
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fxNum = v => v ? String(Number(Number(v).toPrecision(8))) : '';
 function fxPage() {
-  const curs = D.currencies.filter(c => c !== 'IDR');
-  const prevYM = Core.addMonths(D.nowYM, -1), missing = fxMissing();
-  const hist = S.fx_history.tbl.rows.map((r, i) => ({ r, i, d: Core.parseDate(r['Date']) || r['Date'] })).sort((a, b) => String(b.d).localeCompare(String(a.d)));
-  const shown = UI.fxAll ? hist : hist.slice(0, 40);
-  const edited = getSet('fx_updated', '');
-  let h = '<div class="toolbar"><h2 style="margin:0">FX rates</h2><button class="chip" data-a="openImport" data-kind="fx">⬆ Import CSV</button></div>' + card('How it works', '<small>Each rate is <b>IDR per 1 unit</b> of that currency. Any pair is derived (THB→SGD = THB rate ÷ SGD rate), so you only maintain one number per currency. <b>Current month</b> uses the table below; <b>past months</b> use the month-end rate you logged for that month. If a month has no logged rate, the nearest logged month is used and the entry is flagged ≈.</small>');
-  h += card('Current rates' + (edited ? ' · edited ' + esc(edited) : ''), '<table><tr><th>Currency</th><th>IDR per 1</th><th>in SGD</th></tr><tr><td>IDR</td><td>1</td><td>' + (D.fx.cur.SGD ? (1 / D.fx.cur.SGD).toFixed(6) : '—') + '</td></tr>' +
-    curs.map(c => { const r = D.fx.cur[c]; return '<tr><td><b>' + esc(c) + '</b></td><td><input type="text" inputmode="decimal" data-change="fxCur" data-cur="' + esc(c) + '" value="' + (r ? r : '') + '" placeholder="missing!"></td><td>' + (r && D.fx.cur.SGD ? (r / D.fx.cur.SGD).toPrecision(4) : '—') + '</td></tr>'; }).join('') + '</table><small>Add a new currency under Master data first.</small>');
-  h += card('Log month-end rates', '<div class="two"><div><label class="f">Month</label><input type="month" id="snapYM" value="' + prevYM + '"></div><div style="display:flex;align-items:flex-end"><button class="btn pri" style="width:100%" data-a="snapshotFx">Save current rates as that month-end</button></div></div><small>Do this at the start of each month. It copies the table above into the history for the last day of that month.</small>');
-  if (missing.length) h += card('Months missing a rate (' + missing.length + ')', '<small>These use an estimated rate. Type the real month-end rate to fix it.</small><table>' + missing.slice(0, 30).map(m => '<tr><td>' + Core.monthLabel(m.ym) + '</td><td><b>' + esc(m.cur) + '</b>' + (m.n ? ' <small>' + m.n + ' entries</small>' : '') + '</td><td><input type="text" inputmode="decimal" data-change="fxMissing" data-ym="' + m.ym + '" data-cur="' + esc(m.cur) + '" placeholder="IDR per 1"></td></tr>').join('') + '</table>' + (missing.length > 30 ? '<small>…and ' + (missing.length - 30) + ' more.</small>' : ''), 'note');
-  h += card('History (' + hist.length + ')', '<table><tr><th>Date</th><th>Currency</th><th>IDR per 1</th><th></th></tr>' + shown.map(x => '<tr><td>' + esc(x.d) + '</td><td>' + esc(x.r['Currency']) + '</td><td><input type="text" inputmode="decimal" data-change="fxHist" data-i="' + x.i + '" value="' + esc(x.r['Rate to IDR']) + '"></td><td><button data-a="delFxHist" data-i="' + x.i + '" aria-label="Delete">✕</button></td></tr>').join('') + '</table>' +
-    (hist.length > 40 ? '<button class="btn" style="margin-top:8px" data-a="fxAll">' + (UI.fxAll ? 'Show fewer' : 'Show all') + '</button>' : '') +
-    '<label class="f">Add a row manually</label><div class="two3"><input type="date" id="h_date" value="' + Core.eom(prevYM) + '">' + combo('h_cur', curItems(curs), curs[0]) + '</div><div class="two3" style="margin-top:8px"><input type="text" inputmode="decimal" id="h_rate" placeholder="IDR per 1"><button class="btn" data-a="addFxHist">Add</button></div>');
+  const prevYM = Core.addMonths(D.nowYM, -1), missing = fxMissing(), edited = getSet('fx_updated', '');
+  const all = [...new Set(['IDR', 'SGD'].concat(D.currencies))];
+  const sgd = D.fx.cur.SGD;
+  const years = new Set([D.nowYM.slice(0, 4), String(Number(D.nowYM.slice(0, 4)) - 1), UI.fxYear]);
+  Object.values(D.fx.hist).forEach(h => Object.keys(h).forEach(ym => years.add(ym.slice(0, 4))));
+  const yl = [...years].sort().reverse(), yr = UI.fxYear, to = UI.fxTo;
+  let h = '<div class="toolbar"><h2 style="margin:0">FX rates</h2></div>' + card('How it works', '<small>You type <b>both</b> directions yourself: every currency has a <b>rate to IDR</b> and a <b>rate to SGD</b> (the two do not have to be exact inverses, because banks and apps round differently). Converting into IDR or SGD uses the number you typed for that currency. A pair that involves neither (THB→KRW) is worked out through IDR. A blank SGD box falls back to the IDR rates and shows the worked-out figure in grey. <b>Current month</b> uses the first table; <b>past months</b> use the month-end rate you logged for that month, and if a month has none the nearest logged month is used and flagged ≈. To import rates from a file, use Import / Export on a PC.</small>');
+  const rowC = c => {
+    const rI = c === 'IDR' ? '<td>1</td>' : '<td><input type="text" inputmode="decimal" data-change="fxCur" data-f="i" data-cur="' + esc(c) + '" value="' + fxNum(D.fx.cur[c]) + '" placeholder="missing!"></td>';
+    const dS = c === 'SGD' ? 0 : (c === 'IDR' ? (sgd ? 1 / sgd : 0) : (D.fx.cur[c] && sgd ? D.fx.cur[c] / sgd : 0));
+    const rS = c === 'SGD' ? '<td>1</td>' : '<td><input type="text" inputmode="decimal" data-change="fxCur" data-f="s" data-cur="' + esc(c) + '" value="' + fxNum(D.fx.curS[c]) + '" placeholder="' + (dS ? '≈ ' + Number(dS.toPrecision(5)) : 'blank') + '"></td>';
+    return '<tr><td><b>' + esc(c) + '</b></td>' + rI + rS + '</tr>';
+  };
+  h += card('Current rates' + (edited ? ' · edited ' + esc(edited) : ''), '<table><tr><th>Currency</th><th>→ IDR (per 1)</th><th>→ SGD (per 1)</th></tr>' + all.map(rowC).join('') + '</table><small>Add a new currency under Master data first.</small>');
+  h += card('Log month-end rates', '<div class="two"><div><label class="f">Month</label><input type="month" id="snapYM" value="' + prevYM + '"></div><div style="display:flex;align-items:flex-end"><button class="btn pri" style="width:100%" data-a="snapshotFx">Save current rates as that month-end</button></div></div><small>Do this at the start of each month. It copies the table above (both columns) into the history for the last day of that month.</small>');
+  if (missing.length) h += card('Months missing a rate (' + missing.length + ')', '<small>These use an estimated rate. Type the real month-end rate (to IDR) to fix it.</small><table>' + missing.slice(0, 30).map(x => '<tr><td>' + Core.monthLabel(x.ym) + '</td><td><b>' + esc(x.cur) + '</b>' + (x.n ? ' <small>' + x.n + ' entries</small>' : '') + '</td><td><input type="text" inputmode="decimal" data-change="fxMissing" data-ym="' + x.ym + '" data-cur="' + esc(x.cur) + '" placeholder="IDR per 1"></td></tr>').join('') + '</table>' + (missing.length > 30 ? '<small>…and ' + (missing.length - 30) + ' more.</small>' : ''));
+  const cell = (c, ym) => {
+    if ((c === 'IDR' && to === 'IDR') || (c === 'SGD' && to === 'SGD')) return '<td class="fxone">1</td>';
+    const rec = D.fx.hist[c] && D.fx.hist[c][ym], v = rec ? (to === 'IDR' ? rec.rate : rec.rateS) : 0;
+    return '<td><input type="text" inputmode="decimal" class="fxc" data-change="fxCell" data-cur="' + esc(c) + '" data-ym="' + ym + '" value="' + fxNum(v) + '" aria-label="' + esc(c) + ' to ' + to + ', ' + MON[Number(ym.slice(5)) - 1] + ' ' + yr + '"></td>';
+  };
+  const yms = MON.map((_, i) => yr + '-' + String(i + 1).padStart(2, '0'));
+  h += card('Month-end history', '<div class="two"><div><label class="f">Show rates to</label><select data-change="fxView" data-k="fxTo"><option value="IDR"' + (to === 'IDR' ? ' selected' : '') + '>IDR (per 1 unit)</option><option value="SGD"' + (to === 'SGD' ? ' selected' : '') + '>SGD (per 1 unit)</option></select></div><div><label class="f">Year</label><select data-change="fxView" data-k="fxYear">' + yl.map(y => '<option' + (y === yr ? ' selected' : '') + '>' + y + '</option>').join('') + '</select></div></div>' +
+    '<div class="fxgrid"><table><tr><th>Currency</th>' + MON.map(x => '<th>' + x + '</th>').join('') + '</tr>' + all.map(c => '<tr><td><b>' + esc(c) + '</b></td>' + yms.map(ym => cell(c, ym)).join('') + '</tr>').join('') + '</table></div>' +
+    '<small>One row per currency, one column per month. Type a rate in a box to log it for that month-end; clear a box to remove it.</small>');
   return h;
 }
-function upsertHist(date, cur, rate) {
-  const ym = Core.ymOf(date), rows = S.fx_history.tbl.rows;
-  for (let i = rows.length - 1; i >= 0; i--) { const d = Core.parseDate(rows[i]['Date']); if (d && d.slice(0, 7) === ym && rows[i]['Currency'].toUpperCase() === cur) rows.splice(i, 1); }
-  rows.push({ Date: date, Currency: cur, 'Rate to IDR': String(rate) });
+/* Insert or update one month's history row for a currency. vals: {rate, rateS}; a value of null clears that field, undefined leaves it. */
+function upsertHist(date, cur, vals) {
+  const ym = Core.ymOf(date), rows = S.fx_history.tbl.rows; let prev = null;
+  for (let i = rows.length - 1; i >= 0; i--) { const d = Core.parseDate(rows[i]['Date']); if (d && d.slice(0, 7) === ym && String(rows[i]['Currency']).toUpperCase() === cur) { if (!prev) prev = rows[i]; rows.splice(i, 1); } }
+  const row = Object.assign(blankRow('fx_history'), prev ? { 'Rate to IDR': prev['Rate to IDR'], 'Rate to SGD': prev['Rate to SGD'] } : {}, { Date: prev ? (Core.parseDate(prev['Date']) || date) : date, Currency: cur });
+  if (vals.date) row.Date = vals.date;
+  if (vals.rate !== undefined) row['Rate to IDR'] = vals.rate ? String(vals.rate) : '';
+  if (vals.rateS !== undefined) row['Rate to SGD'] = vals.rateS ? String(vals.rateS) : '';
+  if (row['Rate to IDR'] === '' && row['Rate to SGD'] === '') return;
+  rows.push(row);
 }
 
 /* ---- master data ---- */
@@ -1024,21 +1051,20 @@ function settingsPage() {
   h += card('Theme', '<div class="themes">' + THEMES.map(t => '<button class="theme' + (D.theme === t[0] ? ' on' : '') + '" data-a="setTheme" data-v="' + t[0] + '" aria-label="' + t[1] + ' theme"><i style="background:linear-gradient(135deg,' + t[2] + ' 50%,' + t[3] + ' 50%)"></i>' + t[1] + '</button>').join('') + '</div><small>Saved in settings.csv, so it follows you to your other devices.</small>');
   const lockedEmail = !!partnerEmail() && !UI.emailEdit;
   h += card('Couple', '<small>Optional. People are matched by Google email, so each of you can use any nickname for the other. The nicknames are only shown on your own screens.</small>' +
-    '<label class="f">My Google account</label><input type="text" id="me_email" value="' + esc(meEmail() || '(appears after your first sync)') + '" readonly>' +
+    '<label class="f">My Google account</label><input type="text" id="me_email" class="ro" value="' + esc(meEmail() || '(appears after your first sync)') + '" readonly>' +
     '<label class="f">My name on my screens <small>(optional)</small></label><input type="text" id="me_name" value="' + esc(meName()) + '" data-change="coupleName" data-k="me_name" placeholder="Me">' +
-    '<label class="f">My partner\'s Google email <small>(must match their Google account exactly; leave empty to turn this off)</small></label><div class="two3"><input type="email" id="partner_email" value="' + esc(partnerEmail()) + '"' + (lockedEmail ? ' readonly' : '') + ' data-change="coupleName" data-k="partner_email" placeholder="partner@gmail.com">' + (lockedEmail ? '<button class="btn" data-a="emailEdit">Change</button>' : '') + '</div>' +
+    '<label class="f">My partner\'s Google email <small>(must match their Google account exactly; leave empty to turn this off)</small></label><div class="two3"><input type="email" id="partner_email" value="' + esc(partnerEmail()) + '"' + (lockedEmail ? ' readonly class="ro"' : '') + ' data-change="coupleName" data-k="partner_email" placeholder="partner@gmail.com">' + (lockedEmail ? '<button class="btn" data-a="emailEdit">Change</button>' : '') + '</div>' +
     '<label class="f">Nickname for my partner <small>(only you see this)</small></label><input type="text" id="partner_name" value="' + String(getSet('partner_name') || '').replace(/"/g, '&quot;') + '" data-change="coupleName" data-k="partner_name" placeholder="' + esc(partnerEmail().split('@')[0] || 'e.g. Bubu') + '">' + (coupleOn() ? coupleSettingsHtml() : ''));
   h += card('App lock', '<label class="sw"><input type="checkbox" role="switch" data-change="lockToggle"' + (lockOn() ? ' checked' : '') + '><span class="slider"></span><span>Ask for a PIN to open PersonalDash</span></label>' +
     (lockOn() ? '<label class="f" for="lk_mins">Lock after I leave the app for</label><select id="lk_mins" data-change="lockMins">' + [[0, 'As soon as I leave'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes'], [30, '30 minutes']].map(([v, l]) => '<option value="' + v + '"' + (lockMins() === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select><div class="btnrow"><button class="btn" data-a="lockNow">🔒 Lock now</button><button class="btn" data-a="lockChange">Change PIN</button></div>' : '') +
     '<small>On or off and the timing are saved in settings.csv and follow you to your other devices. The PIN is set separately on each device and never leaves it. This is a screen lock for casual snooping, not encryption: your data is still readable by someone with technical access to this device, and your CSV files in Drive are unchanged.</small>');
-  h += card('Import from CSV', '<small>Add new rows, or (your choice, with a preview first) update rows that already exist. Nothing is ever deleted.</small>' + [['expenses', '🧾', 'Expenses'], ['trips', '✈️', 'Trips'], ['fx', '💱', 'FX rates']].map(([k, ic, l]) => '<div class="row"><span class="mid"><b>' + ic + ' ' + l + '</b></span><button class="btn" data-a="dlTpl" data-kind="' + k + '">Template</button><button class="btn pri" data-a="openImport" data-kind="' + k + '">Import</button></div>').join(''));
   h += card('Google Drive', '<div>' + (connected ? '✅ Connected' + (LS.get('email') ? ' as <b>' + esc(LS.get('email')) + '</b>' : '') : '☁ Not connected') + '</div><small>Folder: <b>' + FOLDER_NAME + '</b> in My Drive · ' + (SYNC.last ? 'last sync ' + ago(SYNC.last) : 'not synced yet') + (SYNC.msg ? ' · <span class="bad">' + esc(SYNC.msg) + '</span>' : '') + '</small>' +
     (cfgClientId() || NATIVE ? '' : '<label class="f">OAuth Client ID</label><input type="text" id="cid" value="' + esc(LS.get('clientId') || '') + '" placeholder="xxxx.apps.googleusercontent.com"><small>Easier: put it in config.js once so every device has it, and this field disappears.</small>') +
     '<div class="btnrow"><button class="btn pri" data-a="connect">' + (connected ? 'Reconnect' : 'Connect to Drive') + '</button><button class="btn" data-a="syncNow">Sync now</button>' + (connected ? '<button class="btn dan" data-a="disconnect">Disconnect</button>' : '') + '</div>');
-  if (NATIVE) h += card('Android app', '<small>This is the Android build. Your data is stored on this phone and syncs with the same Drive folder as the website. Google access comes from Google Play services, so there is no sign-in popup.</small><div class="btnrow"><button class="btn" data-a="phase0">Phase 0 checks</button></div>');
+  if (NATIVE) h += card('Android app', '<small>This is the Android build. Your data is stored on this phone and syncs with the same Drive folder as the website. Google access comes from Google Play services, so there is no sign-in popup.</small>');
   h += card('Dashboard widgets', all.map((k, i) => '<div class="tick"><input type="checkbox" data-change="widget" data-k="' + k + '"' + (D.widgets.includes(k) ? ' checked' : '') + '><span style="flex:1">' + WIDGETS[k] + '</span>' + (D.widgets.includes(k) ? '<button data-a="widgetUp" data-k="' + k + '" aria-label="Move up">↑</button><button data-a="widgetDown" data-k="' + k + '" aria-label="Move down">↓</button>' : '') + '</div>').join(''));
   h += card('This device', '<small>App version: <b>' + APP_VERSION + '</b> · Device name in the error log: <b>' + esc(DEVICE) + '</b></small><div class="btnrow">' +
-    '<button class="btn" data-a="dl" data-n="expenses">⬇ expenses.csv</button><button class="btn" data-a="dl" data-n="fx_history">⬇ fx_history.csv</button><button class="btn" data-a="updateApp">⟳ Update app now</button><button class="btn" data-a="resetLocal">Reset local cache</button></div><small>Reset clears this device\'s copy and reloads from Drive. Anything not yet synced is lost, so check the status chip first.</small>');
+    '<button class="btn" data-a="updateApp">⟳ Update app now</button><button class="btn" data-a="resetLocal">Reset local cache</button></div><small>Reset clears this device\'s copy and reloads from Drive. Anything not yet synced is lost, so check the status chip first.</small>');
   return h;
 }
 
@@ -1052,9 +1078,9 @@ function logPage() {
     '<div class="card" style="margin-top:10px">' + (rows.length ? rows.slice(0, 300).map(r => '<div class="logrow"><span class="lvl ' + esc(r['Level']) + '">' + esc(r['Level']) + '</span><b>' + esc(r['Area']) + '</b> · ' + esc(r['Message']) + '<br><small>' + esc((r['Timestamp'] || '').replace('T', ' ').slice(0, 19)) + ' UTC · ' + esc(r['Device']) + '</small>' + (r['Detail'] ? '<br><code>' + esc(r['Detail']) + '</code>' : '') + '</div>').join('') : '<div class="empty">No entries. 🎉</div>') + '</div>';
 }
 function morePage() {
-  return '<h2>More</h2>' + card('', [['installments', '💳', 'Installments', D.due.length ? D.due.length + ' due now' : 'Pay in parts, track what is owed'], ['trips', '✈️', 'Trips', 'Calendar, budgets and trip spending'], ['fx', '💱', 'FX rates', 'Current and month-end rates'], ['data', '🗂️', 'Master data', 'Categories, currencies, payment types'], ['settings', '⚙️', 'Settings', 'Drive connection, dashboard widgets'], ['log', '🐞', 'Error log', logUnseen() ? logUnseen() + ' new error(s)' : 'Sync and data problems']].map(([id, ic, t, s]) => '<a class="row" href="#/' + id + '" style="text-decoration:none;color:inherit"><span class="ico">' + ic + '</span><span class="mid"><b>' + t + '</b><small>' + s + '</small></span><span>›</span></a>').join(''));
+  return '<h2>More</h2>' + card('', [['installments', '💳', 'Installments', D.due.length ? D.due.length + ' due now' : 'Pay in parts, track what is owed'], ['trips', '✈️', 'Trips', 'Calendar, budgets and trip spending'], ['fx', '💱', 'FX rates', 'Current and month-end rates'], ...(isPC() ? [['transfer', '⇅', 'Import / Export', 'CSV in and out for any data (PC only)']] : []), ['data', '🗂️', 'Master data', 'Categories, currencies, payment types'], ['settings', '⚙️', 'Settings', 'Drive connection, dashboard widgets'], ['log', '🐞', 'Error log', logUnseen() ? logUnseen() + ' new error(s)' : 'Sync and data problems']].map(([id, ic, t, s]) => '<a class="row" href="#/' + id + '" style="text-decoration:none;color:inherit"><span class="ico">' + ic + '</span><span class="mid"><b>' + t + '</b><small>' + s + '</small></span><span>›</span></a>').join(''));
 }
-const PAGES = { installments: installmentsPage, dashboard: dashboardPage, expenses: expensesPage, assets: assetsPage, packages: packagesPage, trips: tripsPage, fx: fxPage, data: dataPage, settings: settingsPage, log: logPage, more: morePage };
+const PAGES = { installments: installmentsPage, dashboard: dashboardPage, expenses: expensesPage, assets: assetsPage, packages: packagesPage, trips: tripsPage, fx: fxPage, transfer: transferPage, data: dataPage, settings: settingsPage, log: logPage, more: morePage };
 
 /* ---------------- typeable dropdowns ----------------
    <input> + filtered list. Typing filters; groups (e.g. the parent category of a subcategory) stay visible as headers.
@@ -1131,8 +1157,7 @@ function subItems(cur, o) {
 }
 
 /* ---------------- expense sheet ---------------- */
-const EXP = { ctx: null, total: null };
-const opt = (v, l, sel) => '<option value="' + esc(v) + '"' + (sel ? ' selected' : '') + '>' + esc(l == null ? v : l) + '</option>';
+const EXP = { ctx: null, total: null, term: 'direct' };
 function openExpense(row, o) {
   o = o || {}; const edit = !!row && !o.dup;
   const v = row ? { Date: Core.parseDate(row['Date']) || todayStr(), Sub: row['Subcategory'], Cur: (row['Currency'] || D.defaultCur).toUpperCase(), Amt: row['Amount'], Bill: row['Billed Amount'] || '', BillCur: (row['Billed Currency'] || D.report).toUpperCase(), Pay: row['Payment Type'], Ch: row['Channel'], Note: row['Note'], Tag: Core.splitTags(row['Tag']).join('; ') }
@@ -1144,26 +1169,27 @@ function openExpense(row, o) {
   const curs = D.currencies.includes(v.Cur) ? D.currencies : D.currencies.concat([v.Cur]);
   const pm = D.pays.find(p => p.toLowerCase() === (v.Pay || '').toLowerCase()); if (pm) v.Pay = pm;
   const pays = v.Pay && !pm ? D.pays.concat([v.Pay]) : D.pays;
-  EXP.total = null;
+  EXP.total = null; EXP.term = 'direct';
   openSheet('<div class="sheet-h"><b>' + (edit ? 'Edit expense' : 'Add expense') + '</b><button data-a="closeSheet" aria-label="Close">✕</button></div>' +
     '<form id="expForm" autocomplete="off" data-submit="saveExp">' +
     '<label class="f">Date</label><input type="date" id="f_date" value="' + esc(v.Date) + '" data-input="expPreview">' +
     '<label class="f">Subcategory</label>' + (D.freqSubs.length && !edit ? '<div class="chips" style="margin:0 0 6px">' + D.freqSubs.map(s => '<button type="button" class="chip" data-a="pickSub" data-sub="' + esc(s) + '">' + esc(catIcon(D.subMap.get(s.toLowerCase()).cat)) + ' ' + esc(s) + '</button>').join('') + '</div>' : '') +
     combo('f_sub', subItems(v.Sub), v.Sub, { change: 'subChange', ph: 'Type to search, e.g. cafe' }) +
     '<div id="catChip"></div>' +
-    '<div class="two3"><div><label class="f">Amount</label><input type="text" inputmode="decimal" id="f_amt" value="' + esc(v.Amt) + '" placeholder="0.00" data-input="expPreview"></div><div><label class="f">Currency</label>' + combo('f_cur', curItems(curs), v.Cur, { change: 'expPreview' }) + '</div></div>' +
+    '<div class="two3"><div><label class="f">Amount</label><input type="text" inputmode="decimal" id="f_amt" value="' + esc(groupNum(v.Amt)) + '" placeholder="0.00" data-input="amtInput"></div><div><label class="f">Currency</label>' + combo('f_cur', curItems(curs), v.Cur, { change: 'expPreview' }) + '</div></div>' +
     '<div id="f_prev" class="mut" style="margin-top:6px;min-height:1.2em"></div>' +
     '<label class="f">Billed amount <button type="button" data-a="billInfo" aria-label="What is billed amount?" style="color:var(--acc);font-size:15px">ⓘ</button></label>' +
     '<label class="sw"><input type="checkbox" id="f_billon" role="switch" data-change="billToggle"' + (billOn ? ' checked' : '') + '><span class="slider"></span><span>Replace billed amount</span></label>' +
-    '<div class="two3"><input type="text" inputmode="decimal" id="f_bill" value="' + esc(v.Bill) + '" placeholder="= total amount" aria-label="Billed amount">' + combo('f_billcur', curItems(D.currencies), v.BillCur) + '</div>' +
+    '<div class="two3"><input type="text" inputmode="decimal" id="f_bill" value="' + esc(groupNum(v.Bill)) + '" placeholder="= total amount" aria-label="Billed amount" data-input="amtInput">' + combo('f_billcur', curItems(D.currencies), v.BillCur) + '</div>' +
     '<div class="help" id="billHelp" hidden>Billed amount = what your card statement actually charged. It follows the total amount automatically. Switch on <b>Replace billed amount</b> only if the bank charged something different (FX margin, fees, rounding) and then type the real figure and its currency. Reports can switch to "billed" in Filters.</div>' +
     '<label class="f">Payment type</label>' + combo('f_pay', [{ v: '', l: '— none —' }].concat(pays.map(p => ({ v: p, l: p }))), v.Pay || '') +
+    (!edit ? '<label class="f">Payment term</label><div class="seg" id="termSeg"><button type="button" class="on" data-a="termSet" data-v="direct">Direct</button><button type="button" data-a="termSet" data-v="inst">Installment</button></div><div class="help" id="termHelp" hidden>The <b>Amount</b> above is the <b>total price</b>. Next you choose the number of payments: the first one is recorded as an expense now and the rest are tracked as debts that you confirm when they fall due.</div>' : '') +
     '<div class="two"><div><label class="f">Channel</label><input type="text" id="f_ch" value="' + esc(v.Ch) + '" placeholder="Shop / app / website"></div><div><label class="f">Note</label><input type="text" id="f_note" value="' + esc(v.Note) + '"></div></div>' +
     (coupleOn() ? (() => { const sel = (v, cur) => canonPerson(cur) === v ? ' selected' : '', pb = row ? row['Paid By'] : '', sp = row ? row['Split'] : '', O = (v, l, c) => '<option value="' + esc(v) + '"' + c + '>' + esc(l) + '</option>';
       return '<div class="two"><div><label class="f">Paid by</label><select id="f_paid">' + O(meId(), meName() || 'Me', sel(meId(), pb || meId())) + O(partnerEmail(), partnerName(), sel(partnerEmail(), pb)) + '</select></div><div><label class="f">Split</label><select id="f_split">' + O('', 'Just the payer', sp ? '' : ' selected') + O('Shared', 'Shared 50/50', sel('Shared', sp)) + O(meId(), 'Only mine', sel(meId(), sp)) + O(partnerEmail(), 'Only ' + partnerName() + '\'s', sel(partnerEmail(), sp)) + '</select></div></div>'; })() : '') +
     '<label class="f">Tag</label><input type="text" id="f_tag" value="' + esc(v.Tag) + '" placeholder="separate with ;" data-input="tagInput"><div class="chips" id="tagSug"></div>' +
     '<div class="err" id="f_err"></div>' +
-    '<div class="btnrow">' + (edit ? '<button type="button" class="btn dan" data-a="delExp">Delete</button><button type="button" class="btn" data-a="dupExp">Duplicate</button>' : '') + '<span class="grow"></span>' + (!edit ? '<button type="button" class="btn" data-a="saveExp" data-more="1">Save + another</button>' : '') + '<button type="submit" class="btn pri">Save</button></div></form>', true);
+    '<div class="btnrow">' + (edit ? '<button type="button" class="btn dan" data-a="delExp">Delete</button><button type="button" class="btn" data-a="dupExp">Duplicate</button>' : '') + '<span class="grow"></span>' + (!edit ? '<button type="button" class="btn" data-a="saveExp" data-more="1" id="saveMore">Save + another</button>' : '') + '<button type="submit" class="btn pri" id="saveMain">Save</button></div></form>', true);
   syncBill(); updateCat(); updatePreview(); tagSuggest();
   if (matchMedia('(min-width:900px)').matches && !edit) $('#f_amt').focus();
 }
@@ -1173,7 +1199,7 @@ function updateCat() {
 }
 function updatePreview() {
   const el = $('#f_prev'); if (!el) return;
-  const cur = cbVal('f_cur'), amt = Core.parseNum($('#f_amt').value), date = Core.parseDate($('#f_date').value);
+  const cur = cbVal('f_cur'), amt = Core.parseNum(plainNum($('#f_amt').value)), date = Core.parseDate($('#f_date').value);
   EXP.total = null;
   if (!date || isNaN(amt)) { el.textContent = ''; syncBill(); return; }
   const f = D.fx.factor(cur, D.report, date.slice(0, 7));
@@ -1186,8 +1212,8 @@ function updatePreview() {
 function syncBill(fromToggle) {
   const sw = $('#f_billon'), b = $('#f_bill'); if (!sw || !b) return;
   const on = sw.checked; b.readOnly = !on; b.classList.toggle('ro', !on); const bc = $('#f_billcur'); if (bc) bc.disabled = !on;
-  if (!on) { b.value = EXP.total == null ? '' : EXP.total; cbSet('f_billcur', D.report); }
-  else if (fromToggle) { if (b.value === '' && EXP.total != null) b.value = EXP.total; b.focus(); b.select(); }
+  if (!on) { b.value = EXP.total == null ? '' : groupNum(EXP.total); cbSet('f_billcur', D.report); }
+  else if (fromToggle) { if (b.value === '' && EXP.total != null) b.value = groupNum(EXP.total); b.focus(); b.select(); }
 }
 function tagSuggest() {
   const inp = $('#f_tag'), box = $('#tagSug'); if (!inp || !box) return;
@@ -1198,9 +1224,13 @@ function tagSuggest() {
 }
 function saveExp(more) {
   const g = id => $('#' + id).value.trim(), errs = [];
-  const date = Core.parseDate(g('f_date')), sub = cbVal('f_sub'), amt = Core.parseNum(g('f_amt')), billOn = $('#f_billon').checked, billRaw = billOn ? g('f_bill') : '', bill = billRaw === '' ? null : Core.parseNum(billRaw);
+  const date = Core.parseDate(g('f_date')), sub = cbVal('f_sub'), amt = Core.parseNum(plainNum(g('f_amt'))), billOn = $('#f_billon').checked, billRaw = billOn ? plainNum(g('f_bill')) : '', bill = billRaw === '' ? null : Core.parseNum(billRaw);
   if (!date) errs.push('Date'); if (!sub) errs.push('Subcategory (pick one from the list)'); if (isNaN(amt) || amt === 0) errs.push('Amount'); if (!cbVal('f_cur')) errs.push('Currency'); if (billOn && billRaw === '') errs.push('Billed amount (or switch the override off)'); if (billRaw !== '' && isNaN(bill)) errs.push('Billed amount');
   if (errs.length) { $('#f_err').textContent = 'Check: ' + errs.join(', '); return; }
+  if (EXP.term === 'inst' && !(EXP.ctx && EXP.ctx.row)) {
+    if (!(amt > 0)) { $('#f_err').textContent = 'Check: Amount (the total price, more than 0)'; return; }
+    openPlanForm({ name: g('f_note') || g('f_ch') || sub, total: amt, cur: cbVal('f_cur'), date, sub, pay: cbVal('f_pay') }); return;
+  }
   const m = D.subMap.get(sub.toLowerCase());
   const data = { 'Date': date, 'Category': m ? m.cat : '', 'Subcategory': m ? m.sub : sub, 'Currency': cbVal('f_cur'), 'Amount': String(amt), 'Billed Amount': bill === null ? '' : String(bill), 'Billed Currency': bill === null ? '' : cbVal('f_billcur'), 'Payment Type': cbVal('f_pay'), 'Channel': g('f_ch'), 'Note': g('f_note'), 'Tag': Core.splitTags(g('f_tag')).join('; ') };
   if ($('#f_paid')) { data['Paid By'] = $('#f_paid').value; data['Split'] = $('#f_split').value; }
@@ -1503,7 +1533,9 @@ function openUse(id) {
     '<label class="f">Date</label><input type="date" id="u_date" value="' + todayStr() + '"><label class="f">Note</label><input type="text" id="u_note" placeholder="optional">' +
     '<div class="err" id="u_err"></div><div class="btnrow"><span class="grow"></span><button class="btn pri" data-a="saveUse" data-id="' + esc(id) + '">Save</button></div>', true);
 }
+const PKG_TERM_HELP = { direct: 'Paid in full today: the purchase is also recorded as an expense.', inst: 'Next step: set the number of payments. The first is an expense now, the rest are debts you confirm when due.', none: 'Only track the sessions; no expense is recorded.' };
 function openPackage(i) {
+  UI.pkgTerm = 'direct';
   const p = i == null ? null : D.pkgs.find(x => x.i === i), r = p ? p.row : null;
   const curs = D.currencies;
   const cur = r ? String(r['Currency'] || D.defaultCur).toUpperCase() : D.defaultCur;
@@ -1516,7 +1548,7 @@ function openPackage(i) {
     '<div class="two3"><div><label class="f">Price paid</label><input type="text" inputmode="decimal" id="p_price" value="' + esc(r ? r['Price'] : '') + '" placeholder="0.00"></div><div><label class="f">Currency</label>' + combo('p_cur', curItems(curs), cur) + '</div></div>' +
     '<label class="f">Note</label><input type="text" id="p_note" value="' + esc(r ? r['Note'] : '') + '">' +
     (p ? '<div class="help">Changing the price here does not change the expense that was recorded when you bought it.</div>'
-      : '<label class="tick" style="margin-top:12px"><input type="checkbox" id="p_inst" data-change="pkgInst"> Pay in installments (next step: set the payments)</label><label class="tick"><input type="checkbox" id="p_asexp" checked data-change="pkgAsExp"> Also record the purchase as an expense</label><div id="p_expbox"><div class="two"><div><label class="f">Subcategory</label>' + combo('p_sub', [{ v: '', l: 'Auto (from the name)' }].concat(subItems('')), '') + '</div><div><label class="f">Payment type</label>' + combo('p_pay', [{ v: '', l: '— none —' }].concat(D.pays.map(x => ({ v: x, l: x }))), '') + '</div></div></div>') +
+      : '<label class="f" style="margin-top:12px">Payment term</label><div class="seg" id="ptermSeg"><button type="button" class="on" data-a="pkgTerm" data-v="direct">Direct</button><button type="button" data-a="pkgTerm" data-v="inst">Installment</button><button type="button" data-a="pkgTerm" data-v="none">Don\'t record</button></div><div class="help" id="ptermHelp">' + PKG_TERM_HELP.direct + '</div><div id="p_expbox"><div class="two"><div><label class="f">Subcategory</label>' + combo('p_sub', [{ v: '', l: 'Auto (from the name)' }].concat(subItems('')), '') + '</div><div><label class="f">Payment type</label>' + combo('p_pay', [{ v: '', l: '— none —' }].concat(D.pays.map(x => ({ v: x, l: x }))), '') + '</div></div></div>') +
     '<div class="err" id="p_err"></div><div class="btnrow">' + (p ? '<button class="btn dan" data-a="delPkg" data-i="' + p.i + '">Delete</button>' : '') + '<span class="grow"></span><button class="btn pri" data-a="savePkg" data-i="' + (p ? p.i : '') + '">Save</button></div>', true);
 }
 function savePackage(idx) {
@@ -1525,7 +1557,7 @@ function savePackage(idx) {
   if (!name) errs.push('Name'); if (!pdate) errs.push('Purchase date'); if (!(sess >= 1)) errs.push('Sessions (a whole number, 1 or more)');
   if (expRaw && !exp) errs.push('Expiry date'); else if (exp && pdate && exp < pdate) errs.push('Expiry date (before the purchase date)');
   if (priceRaw !== '' && (isNaN(price) || price < 0)) errs.push('Price');
-  const inst = !idx && $('#p_inst') && $('#p_inst').checked, asExp = !idx && !inst && $('#p_asexp') && $('#p_asexp').checked;
+  const inst = !idx && UI.pkgTerm === 'inst', asExp = !idx && UI.pkgTerm === 'direct';
   if (inst && !(price > 0)) errs.push('Price (needed to split into installments)');
   if (asExp && !(price > 0)) errs.push('Price (needed to record the expense, or untick the box)');
   if (errs.length) { $('#p_err').textContent = 'Check: ' + errs.join(', '); return; }
@@ -1669,6 +1701,59 @@ function savePlan() {
   closeSheet(true); toast('Plan created · first payment recorded ✓'); go('installments');
 }
 
+/* ---------------- Import / Export (PC only) ----------------
+   One place to move any dataset in and out as CSV. Expenses, trips and FX rates use their dedicated importers (with matching rules and previews);
+   everything else uses a simple add-new / replace importer keyed on the file's own identity columns. */
+const TRANSFER = [
+  ['expenses', '🧾', 'Expenses', 'Date', 'expenses'], ['trips', '✈️', 'Trips', 'Start Date', 'trips'], ['fx_history', '💱', 'FX month-end history', 'Date', 'fx'], ['fx_current', '💱', 'FX current rates', null, null],
+  ['accounts', '🏦', 'Accounts', null, null], ['balances', '📈', 'Balances', 'Month', null], ['packages', '🎟️', 'Packages', 'Purchase Date', null], ['package_usage', '✅', 'Package sessions used', 'Date', null],
+  ['installments', '💳', 'Installment plans', 'Start Date', null], ['installment_items', '💳', 'Installment payments', 'Due Date', null],
+  ['categories', '🗂️', 'Categories', null, null], ['currencies', '💲', 'Currencies', null, null], ['payment_types', '👛', 'Payment types', null, null]
+];
+function xRange() { const y = D.nowYM.slice(0, 4); return { from: UI.xFrom || y + '-01-01', to: UI.xTo || y + '-12-31' }; }
+function transferPage() {
+  const head = '<h2>Import / Export</h2>';
+  if (!isPC()) return head + card('', '<div class="empty">Import and export are available on a computer only.<br>Open PersonalDash in your PC browser.</div>');
+  const r = xRange();
+  let h = head + card('Export period', '<small>Used by <b>Export period</b> on the rows below (rows with no date, and data that has no date, are always exported in full).</small><div class="two"><div><label class="f">From</label><input type="date" id="x_from" value="' + esc(r.from) + '" data-change="xRange" data-k="xFrom"></div><div><label class="f">To</label><input type="date" id="x_to" value="' + esc(r.to) + '" data-change="xRange" data-k="xTo"></div></div>' +
+    '<div class="chips"><button type="button" class="chip" data-a="xPreset" data-v="month">This month</button><button type="button" class="chip" data-a="xPreset" data-v="last">Last month</button><button type="button" class="chip" data-a="xPreset" data-v="year">This year</button><button type="button" class="chip" data-a="xPreset" data-v="12m">Last 12 months</button></div>');
+  h += card('Your data', TRANSFER.map(([n, ic, lb, col]) => '<div class="row xrow"><span class="ico">' + ic + '</span><span class="mid"><b>' + lb + '</b><small>' + S[n].tbl.rows.length + ' rows · ' + Core.FILES[n].file + '</small></span><span class="xbtns"><button class="btn" data-a="xport" data-n="' + n + '" data-mode="all">Export all</button>' + (col ? '<button class="btn" data-a="xport" data-n="' + n + '" data-mode="period">Export period</button>' : '') + '<button class="btn" data-a="xTpl" data-n="' + n + '">Template</button><button class="btn pri" data-a="xImport" data-n="' + n + '">Import</button></span></div>').join('') +
+    '<small>Expenses are exported with their <b>ID</b> column. To change existing expenses: export, edit in Excel, then Import → "Add + update existing".</small>');
+  return h;
+}
+function exportRows(name, col, from, to) {
+  const rows = S[name].tbl.rows; if (!col) return rows;
+  return rows.filter(r => {
+    if (col === 'Month') { const ym = String(Core.parseMonth(r[col]) || '').slice(0, 7); return ym && ym >= from.slice(0, 7) && ym <= to.slice(0, 7); }
+    const d = Core.parseDate(r[col]); return d && d >= from && d <= to;
+  });
+}
+const GI = { name: null, mode: 'add', tb: null };
+function openGenImport(name) {
+  const t = TRANSFER.find(x => x[0] === name); GI.name = name; GI.mode = 'add'; GI.tb = null;
+  openSheet('<div class="sheet-h"><b>Import ' + esc(t[2]) + '</b><button data-a="closeSheet" aria-label="Close">✕</button></div><small>You see a preview before anything is saved. Columns are matched by header name.</small>' +
+    '<label class="f">What should the import do?</label><div class="seg" id="giSeg"><button type="button" class="on" data-a="giMode" data-v="add">Add new rows</button><button type="button" data-a="giMode" data-v="replace">Replace everything</button></div><div class="help" id="giHelp"></div>' +
+    '<div class="btnrow" style="margin-top:10px"><button class="btn" data-a="xTpl" data-n="' + name + '">⬇ Download template</button></div>' +
+    '<label class="f">Choose your CSV file</label><input type="file" id="giFile" accept=".csv,.txt,text/csv" data-change="giFile"><div id="giOut"></div>', true);
+  giRender();
+}
+function giPlan() {
+  const F = Core.FILES[GI.name], keyOf = r => { const k = F.key ? F.key(r) : JSON.stringify(F.cols.map(c => String(r[c] || ''))); return k == null ? '' : String(k); };
+  const seen = new Set(GI.mode === 'add' ? S[GI.name].tbl.rows.map(keyOf).filter(Boolean) : []), add = [], skip = [];
+  GI.tb.rows.forEach(r => { const k = keyOf(r); if (k && seen.has(k)) skip.push(r); else { if (k) seen.add(k); add.push(r); } });
+  return { add, skip };
+}
+function giRender() {
+  const help = $('#giHelp'), out = $('#giOut'); if (!help || !out) return;
+  $$('#giSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === GI.mode));
+  help.innerHTML = GI.mode === 'add' ? 'Adds rows that are not already there (rows whose identity matches an existing row are skipped, so importing the same file twice is safe). Nothing is changed or deleted.' : '<b>Replaces all current rows</b> of this data with the rows in your file. Export first if you want a backup.';
+  if (!GI.tb) { out.innerHTML = ''; return; }
+  const pl = giPlan(), cur = S[GI.name].tbl.rows.length;
+  out.innerHTML = '<div class="card" style="margin:12px 0 0"><b class="okc">' + pl.add.length + '</b> row(s) ' + (GI.mode === 'add' ? 'to add' : 'will replace the current <b>' + cur + '</b>') + (pl.skip.length ? '<br><small>' + pl.skip.length + ' already exist (skipped)</small>' : '') +
+    (GI.tb.missingCols.length ? '<br><small class="warn">Columns not found in your file (left blank): ' + esc(GI.tb.missingCols.join(', ')) + '</small>' : '') + '</div>' +
+    '<div class="btnrow"><span class="grow"></span><button class="btn pri" data-a="giApply"' + (pl.add.length || GI.mode === 'replace' ? '' : ' disabled') + '>' + (GI.mode === 'add' ? 'Add ' + pl.add.length + ' row(s)' : 'Replace all') + '</button></div>';
+}
+
 /* ---------------- CSV import ---------------- */
 const IMP = { kind: null, prep: null, skipDup: true, file: '', numMode: 'auto', text: null, mode: 'add' };
 function openImport(kind) {
@@ -1698,7 +1783,7 @@ function previewImport(kind, text, fname) {
   IMP.prep = Core.prepareImport(kind, text, {
     numMode: IMP.numMode,
     subMap: D.subMap, currencies: D.currencies, pays: D.pays, defaultCur: D.defaultCur, report: D.report,
-    mode: IMP.mode, existing: kind === 'expenses' ? S.expenses.tbl.rows : kind === 'trips' ? S.trips.tbl.rows : [], fxCur: D.fx.cur, fxHist: S.fx_history.tbl.rows
+    mode: IMP.mode, existing: kind === 'expenses' ? S.expenses.tbl.rows : kind === 'trips' ? S.trips.tbl.rows : [], fxCur: D.fx.cur, fxCurS: D.fx.curS, fxHist: S.fx_history.tbl.rows
   });
   renderImportPreview();
 }
@@ -1726,7 +1811,7 @@ function renderImportPreview() {
     const head = IMP.kind === 'expenses' ? '<tr><th>Date</th><th>Subcategory</th><th>Amount</th></tr>' : IMP.kind === 'trips' ? '<tr><th>Trip</th><th>Dates</th></tr>' : '<tr><th>When</th><th>Cur</th><th>Rate</th><th></th></tr>';
     const row = i => IMP.kind === 'expenses' ? '<tr><td>' + esc(i.row.Date) + '</td><td>' + esc(i.row.Subcategory) + '</td><td>' + esc(fmtNum(Number(i.row.Amount))) + ' ' + esc(i.row.Currency) + '</td></tr>'
       : IMP.kind === 'trips' ? '<tr><td>' + esc(i.row.Name) + '</td><td>' + esc(i.row['Start Date']) + ' → ' + esc(i.row['End Date']) + '</td></tr>'
-      : '<tr><td>' + (i.row.date ? esc(i.row.date) : 'current') + '</td><td>' + esc(i.row.cur) + '</td><td>' + esc(fmtNum(i.row.rate)) + '</td><td><small>' + i.action + '</small></td></tr>';
+      : '<tr><td>' + (i.row.date ? esc(i.row.date) : 'current') + '</td><td>' + esc(i.row.cur) + '</td><td>' + esc([i.row.rate ? fmtNum(i.row.rate) + ' IDR' : '', i.row.rateS ? fmtNum(i.row.rateS) + ' SGD' : ''].filter(Boolean).join(' · ')) + '</td><td><small>' + i.action + '</small></td></tr>';
     const shown = IMP.kind === 'fx' ? use : use.filter(i => i.action === 'add');
     if (shown.length) h += '<table class="tbl-s" style="margin-top:8px">' + (upd ? '<caption style="text-align:left"><small>New rows</small></caption>' : '') + head + shown.slice(0, 5).map(row).join('') + '</table>' + (shown.length > 5 ? '<small>…and ' + (shown.length - 5) + ' more</small>' : '');
   }
@@ -1741,8 +1826,8 @@ function applyImport() {
   else {
     let h = 0, c = 0;
     use.forEach(i => {
-      if (i.type === 'hist') { upsertHist(i.row.date, i.row.cur, i.row.rate); h++; }
-      else { const r = S.fx_current.tbl.rows.find(r => r['Currency'].toUpperCase() === i.row.cur); if (r) r['Rate to IDR'] = String(i.row.rate); else S.fx_current.tbl.rows.push({ Currency: i.row.cur, 'Rate to IDR': String(i.row.rate) }); c++; }
+      if (i.type === 'hist') { upsertHist(i.row.date, i.row.cur, { rate: i.row.rate || undefined, rateS: i.row.rateS || undefined }); h++; }
+      else { let r = S.fx_current.tbl.rows.find(r => r['Currency'].toUpperCase() === i.row.cur); if (!r) { r = Object.assign(blankRow('fx_current'), { Currency: i.row.cur }); S.fx_current.tbl.rows.push(r); } if (i.row.rate) r['Rate to IDR'] = String(i.row.rate); if (i.row.rateS) r['Rate to SGD'] = String(i.row.rateS); c++; }
     });
     if (h) commit('fx_history', { sync: false });
     if (c) { setSetQuiet('fx_updated', todayStr()); commit('fx_current', { sync: false }); }
@@ -1773,7 +1858,6 @@ const ACTIONS = {
   xfClear: t => { UI.xf[t.dataset.k] = ''; renderPage(); },
   xfReset: () => { UI.xf = { cat: '', sub: '', pay: '', cur: '', tag: '' }; if (sheetOpen()) closeSheet(); renderPage(); },
   swipeDelOk: () => { const r = SWIPE.row, skip = $('#del_skip') && $('#del_skip').checked; SWIPE.row = null; if (skip) LS.set('delSkipUntil', String(Date.now() + 3600000)); closeSheet(); if (r) deleteExpenseRow(r); },
-  phase0: () => { location.href = 'phase0.html'; },
   ovClick: (t, e) => { if (e.target === t) dismissSheet(); },
   addExp: () => openExpense(null),
   editExp: t => { const r = S.expenses.tbl.rows[Number(t.dataset.i)]; if (r) openExpense(r); },
@@ -1791,7 +1875,31 @@ const ACTIONS = {
   setReport: t => setSet('report_currency', t.dataset.v),
   pieSel: t => { UI.pie = UI.pie === t.dataset.n ? null : t.dataset.n; renderPage(); },
   setTheme: t => setSet('theme', t.dataset.v),
-  openImport: t => openImport(t.dataset.kind),
+  xport: t => {
+    const n = t.dataset.n, e = TRANSFER.find(x => x[0] === n), F = Core.FILES[n]; let rows = S[n].tbl.rows, suffix = '';
+    if (t.dataset.mode === 'period') {
+      const f = Core.parseDate($('#x_from').value), to = Core.parseDate($('#x_to').value);
+      if (!f || !to || f > to) { toast('Pick a valid From and To date'); return; }
+      rows = exportRows(n, e[3], f, to); suffix = '_' + f + '_to_' + to;
+    }
+    download(F.file.replace('.csv', '') + suffix + '.csv', Core.toText(S[n].tbl.cols, rows)); toast('Exported ' + rows.length + ' row(s)');
+  },
+  xPreset: t => {
+    const v = t.dataset.v, y = D.nowYM.slice(0, 4); let f, to;
+    if (v === 'month') { f = D.nowYM + '-01'; to = Core.eom(D.nowYM); } else if (v === 'last') { const l = Core.addMonths(D.nowYM, -1); f = l + '-01'; to = Core.eom(l); }
+    else if (v === 'year') { f = y + '-01-01'; to = y + '-12-31'; } else { f = Core.addMonths(D.nowYM, -11) + '-01'; to = Core.eom(D.nowYM); }
+    UI.xFrom = f; UI.xTo = to; $('#x_from').value = f; $('#x_to').value = to;
+  },
+  xTpl: t => { const n = t.dataset.n, e = TRANSFER.find(x => x[0] === n); if (e[4]) download(Core.IMPORT[e[4]].file, Core.templateText(e[4])); else download('personaldash_template_' + n + '.csv', Core.toText(Core.FILES[n].cols, [])); },
+  xImport: t => { const e = TRANSFER.find(x => x[0] === t.dataset.n); if (e[4]) openImport(e[4]); else openGenImport(e[0]); },
+  giMode: t => { GI.mode = t.dataset.v; giRender(); },
+  giApply: () => {
+    if (!GI.tb) return; const pl = giPlan(), n = GI.name;
+    if (GI.mode === 'replace' && !confirm('Replace all ' + S[n].tbl.rows.length + ' current rows with the ' + pl.add.length + ' rows in your file?')) return;
+    const fresh = pl.add.map(r => Object.assign(blankRow(n), r));
+    if (GI.mode === 'replace') S[n].tbl.rows = fresh; else fresh.forEach(r => S[n].tbl.rows.push(r));
+    commit(n); closeSheet(true); toast((GI.mode === 'replace' ? 'Replaced with ' : 'Added ') + fresh.length + ' row(s) ✓');
+  },
   addAcc: () => openAccount(null), editAcc: t => openAccount(Number(t.dataset.i)), saveAcc: t => saveAccount(t.dataset.i),
   delAcc: t => {
     const x = D.acc.find(y => y.i === Number(t.dataset.i)); if (!x) return;
@@ -1854,21 +1962,26 @@ const ACTIONS = {
     if (t.dataset.i !== '') { const tr = D.trips.find(x => x.i === Number(t.dataset.i)); if (tr) Object.assign(tr.row, data); } else { const o = {}; S.trips.tbl.cols.forEach(c => o[c] = ''); S.trips.tbl.rows.push(Object.assign(o, data)); }
     commit('trips'); closeSheet();
   },
+  termSet: t => {
+    EXP.term = t.dataset.v; $$('#termSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === EXP.term));
+    const hp = $('#termHelp'), sm = $('#saveMore'), sv = $('#saveMain'), inst = EXP.term === 'inst'; if (hp) hp.hidden = !inst; if (sm) sm.hidden = inst; if (sv) sv.textContent = inst ? 'Next: set payments' : 'Save';
+  },
+  pkgTerm: t => {
+    UI.pkgTerm = t.dataset.v; $$('#ptermSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === UI.pkgTerm));
+    const b = $('#p_expbox'); if (b) b.hidden = UI.pkgTerm === 'none'; const hp = $('#ptermHelp'); if (hp) hp.textContent = PKG_TERM_HELP[UI.pkgTerm];
+  },
   delTrip: t => { const tr = D.trips.find(x => x.i === Number(t.dataset.i)); if (!tr || !confirm('Delete trip "' + tr.name + '"?')) return; const i = S.trips.tbl.rows.indexOf(tr.row); if (i >= 0) S.trips.tbl.rows.splice(i, 1); commit('trips'); closeSheet(); },
   snapshotFx: () => {
     const ym = $('#snapYM').value; if (!/^\d{4}-\d{2}$/.test(ym)) { toast('Pick a month'); return; }
     const exist = S.fx_history.tbl.rows.some(r => (Core.parseDate(r['Date']) || '').slice(0, 7) === ym);
     if (exist && !confirm('Rates for ' + Core.monthLabel(ym) + ' already exist. Overwrite them with the current rates?')) return;
     const d = Core.eom(ym); let n = 0;
-    D.currencies.filter(c => c !== 'IDR' && D.fx.cur[c]).forEach(c => { upsertHist(d, c, D.fx.cur[c]); n++; });
+    [...new Set(['IDR', 'SGD'].concat(D.currencies))].forEach(c => {
+      const v = c !== 'IDR' && D.fx.cur[c] ? D.fx.cur[c] : undefined, s = c !== 'SGD' && D.fx.curS[c] ? D.fx.curS[c] : undefined;
+      if (v === undefined && s === undefined) return;
+      upsertHist(d, c, { rate: v === undefined ? null : v, rateS: s === undefined ? null : s, date: d }); n++;
+    });
     commit('fx_history'); toast('Saved ' + n + ' rates for ' + Core.monthLabel(ym));
-  },
-  delFxHist: t => { S.fx_history.tbl.rows.splice(Number(t.dataset.i), 1); commit('fx_history'); },
-  fxAll: () => { UI.fxAll = !UI.fxAll; renderPage(); },
-  addFxHist: () => {
-    const d = Core.parseDate($('#h_date').value), c = cbVal('h_cur'), r = Core.parseNum($('#h_rate').value);
-    if (!d || !c || !(r > 0)) { toast('Enter a date, currency and rate'); return; }
-    upsertHist(d, c, r); commit('fx_history');
   },
   editCat: (t, e) => { if (e) e.preventDefault(); openCatEditor(t.dataset.id || null); },
   mdAll: t => { const on = t.dataset.v === '1'; D.allCats.filter(c => c.active).forEach(c => { if (on) UI.open.add('mc:' + c.id); else UI.open.delete('mc:' + c.id); }); renderPage(); },
@@ -2002,8 +2115,6 @@ const CHANGES = {
   },
   impSkip: el => { IMP.skipDup = el.checked; renderImportPreview(); },
   impNum: el => { IMP.numMode = el.value; if (IMP.text != null) previewImport(IMP.kind, IMP.text, IMP.file); },
-  pkgInst: el => { const e = $('#p_asexp'); if (e) { e.disabled = el.checked; if (el.checked) { e.checked = false; const b = $('#p_expbox'); if (b) b.hidden = false; } } },
-  pkgAsExp: el => { const b = $('#p_expbox'); if (b) b.hidden = !el.checked; },
   balIn: el => {
     const a = D.accMap.get(String(el.dataset.acc).toLowerCase()); if (!a) return;
     const raw = el.value.trim(), rows = S.balances.tbl.rows;
@@ -2022,18 +2133,36 @@ const CHANGES = {
   logInfo: el => { UI.logInfo = el.checked; renderPage(); },
   widget: el => { const k = el.dataset.k, w = D.widgets.filter(x => x !== k); if (el.checked) w.push(k); setSet('widgets', w.join(',')); },
   fxCur: el => {
-    const c = el.dataset.cur, v = Core.parseNum(el.value); if (!(v > 0)) { toast('Enter a positive number'); renderPage(); return; }
-    const r = S.fx_current.tbl.rows.find(r => r['Currency'].toUpperCase() === c); if (r) r['Rate to IDR'] = String(v); else S.fx_current.tbl.rows.push({ Currency: c, 'Rate to IDR': String(v) });
+    const c = el.dataset.cur, f = el.dataset.f === 's' ? 'Rate to SGD' : 'Rate to IDR', raw = plainNum(el.value).trim(), v = Core.parseNum(raw);
+    if (raw !== '' && !(v > 0)) { toast('Enter a positive number'); renderPage(); return; }
+    if (raw === '' && f === 'Rate to IDR') { toast('The rate to IDR cannot be empty'); renderPage(); return; }
+    let r = S.fx_current.tbl.rows.find(r => r['Currency'].toUpperCase() === c);
+    if (!r) { r = Object.assign(blankRow('fx_current'), { Currency: c }); S.fx_current.tbl.rows.push(r); }
+    r[f] = raw === '' ? '' : String(v);
     setSetQuiet('fx_updated', todayStr()); commit('fx_current');
   },
-  fxMissing: el => { const v = Core.parseNum(el.value); if (!(v > 0)) return; upsertHist(Core.eom(el.dataset.ym), el.dataset.cur, v); commit('fx_history'); },
-  fxHist: el => { const v = Core.parseNum(el.value); const r = S.fx_history.tbl.rows[Number(el.dataset.i)]; if (!r || !(v > 0)) { renderPage(); return; } r['Rate to IDR'] = String(v); commit('fx_history'); }
+  fxMissing: el => { const v = Core.parseNum(plainNum(el.value)); if (!(v > 0)) return; upsertHist(Core.eom(el.dataset.ym), el.dataset.cur, { rate: v }); commit('fx_history'); },
+  fxCell: el => {
+    const raw = plainNum(el.value).trim(), v = Core.parseNum(raw); if (raw !== '' && !(v > 0)) { toast('Enter a positive number'); renderPage(); return; }
+    upsertHist(Core.eom(el.dataset.ym), el.dataset.cur, UI.fxTo === 'SGD' ? { rateS: raw === '' ? null : v } : { rate: raw === '' ? null : v }); commit('fx_history');
+  },
+  xRange: el => { UI[el.dataset.k] = el.value; },
+  giFile: el => {
+    const f = el.files && el.files[0]; if (!f) return;
+    readFileText(f).then(text => { try { GI.tb = Core.tableFromText(text, Core.FILES[GI.name].cols); } catch (e) { GI.tb = null; $('#giOut').innerHTML = '<div class="err">' + esc(e.message) + '</div>'; return; } giRender(); });
+  },
+  fxView: el => { UI[el.dataset.k] = el.value; renderPage(); }
 };
 function setSetQuiet(k, v) { const rows = S.settings.tbl.rows, r = rows.find(r => r['Key'] === k); if (r) r['Value'] = v; else rows.push({ Key: k, Value: v }); S.settings.dirty = true; S.settings.rev++; persistNow('settings'); }
 const INPUTS = {
   planCalc: () => planCalc(), planFirst: () => { PLAN.firstTouched = true; planCalc(); }, planRow: t => { const r = PLAN.rows[Number(t.dataset.k)]; if (r) { r[t.dataset.f] = t.value; planCalc(); } },
   search: el => { UI.search = el.value; const keep = el.selectionStart; renderPage(); const n = $('#q'); if (n) { n.focus(); try { n.setSelectionRange(keep, keep); } catch (e) {} } },
-  expPreview: () => updatePreview(), tagInput: () => tagSuggest()
+  expPreview: () => updatePreview(), tagInput: () => tagSuggest(),
+  amtInput: el => {
+    const pos = el.selectionStart == null ? el.value.length : el.selectionStart, keep = el.value.slice(0, pos).replace(/[^0-9.]/g, '').length, nv = groupNum(el.value);
+    if (nv !== el.value) { el.value = nv; let n = 0, q = 0; while (q < nv.length && n < keep) { if (/[0-9.]/.test(nv[q])) n++; q++; } try { el.setSelectionRange(q, q); } catch (e) {} }
+    updatePreview();
+  }
 };
 document.addEventListener('click', e => { const t = e.target.closest('[data-a]'); if (!t) return; const fn = ACTIONS[t.dataset.a]; if (!fn) return; if (t.tagName === 'A') return; try { const r = fn(t, e); if (r && r.catch) r.catch(err => log('error', 'ui', 'Action ' + t.dataset.a + ' failed: ' + err.message, err.stack)); } catch (err) { log('error', 'ui', 'Action ' + t.dataset.a + ' failed: ' + err.message, err.stack); toast('Something went wrong - see Error log'); } });
 document.addEventListener('change', e => { const t = e.target.closest('[data-change]'); if (t && CHANGES[t.dataset.change]) try { CHANGES[t.dataset.change](t, e); } catch (err) { log('error', 'ui', 'Change ' + t.dataset.change + ' failed: ' + err.message, err.stack); } });

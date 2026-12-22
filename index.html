@@ -69,7 +69,7 @@ h2{font-size:20px;margin:6px 0 12px}
 .bars .sub{display:flex;justify-content:space-between;padding:4px 0 0 28px;font-size:13px;color:var(--mut)}
 svg.chart{width:100%;height:auto;display:block}.bar{fill:var(--acc);opacity:.33}.bar.sel{opacity:1}.cl{fill:var(--mut);font-size:9px}.cv{fill:var(--ink);font-size:10px;font-weight:700}.avgl{stroke:var(--warn);stroke-dasharray:3 3;stroke-width:1}
 label.f{display:block;font-size:12px;font-weight:600;color:var(--mut);margin:12px 0 4px}
-input[type=text],input[type=date],input[type=month],input[type=search],input[type=number],select,textarea{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-height:42px}
+input[type=text],input[type=email],input[type=date],input[type=month],input[type=search],input[type=number],select,textarea{width:100%;padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-height:42px}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:-1px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.two3{display:grid;grid-template-columns:1.4fr 1fr;gap:10px}
 .btn{padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600}
@@ -122,7 +122,11 @@ td input{padding:6px 8px;min-height:34px}
 .sw .slider:after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .15s}
 .sw input:checked+.slider{background:var(--acc)}.sw input:checked+.slider:after{transform:translateX(18px)}
 .sw input:focus-visible+.slider{outline:2px solid var(--acc);outline-offset:2px}
-input.ro{background:var(--bg);color:var(--mut)}
+input.ro,input[readonly]{background:var(--bg);color:var(--mut)}
+.srow{display:flex;gap:8px;align-items:center;margin-bottom:10px}.srow input{flex:1;min-width:0}
+.fxgrid{overflow-x:auto;margin-top:8px}.fxgrid table{min-width:760px}.fxgrid th,.fxgrid td{padding:4px 3px;text-align:center}.fxgrid th:first-child,.fxgrid td:first-child{text-align:left}
+.fxc{min-width:68px;padding:6px 4px!important;min-height:34px!important;text-align:right}.fxone{color:var(--mut)}
+.xrow{flex-wrap:wrap}.xbtns{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
 /* donut */
 .pie-wrap{display:grid;gap:12px;align-items:center}
 @media(min-width:560px){.pie-wrap{grid-template-columns:200px 1fr}}

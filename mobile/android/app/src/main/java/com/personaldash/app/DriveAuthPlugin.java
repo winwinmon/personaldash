@@ -25,7 +25,7 @@ import java.security.MessageDigest;
 import java.util.Collections;
 
 /**
- * Phase 0 plugin: asks Google Play services for a Drive access token (scope drive.file), natively.
+ * Native plugin: asks Google Play services for a Drive access token (scope drive.file), natively.
  * - authorize({interactive:true})  : may show Google's consent sheet the first time.
  * - authorize({interactive:false}) : never shows UI; returns status "needs_ui" if consent is missing.
  * - info()                         : package name, signing SHA-1 and Play services status, for debugging the OAuth setup.

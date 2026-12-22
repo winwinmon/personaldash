@@ -16,7 +16,5 @@ fs.mkdirSync(path.join(WWW, 'js')); fs.mkdirSync(path.join(WWW, 'img'));
 // Inside the APK the files are always local, so no service worker caching is wanted. A no-op worker keeps app.js's
 // registration call quiet (the app also skips registration when it runs inside Capacitor).
 fs.writeFileSync(path.join(WWW, 'sw.js'), "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', e => e.waitUntil(self.clients.claim()));\n");
-fs.copyFileSync(path.join(MOBILE, 'phase0', 'phase0.html'), path.join(WWW, 'phase0.html'));
-fs.copyFileSync(path.join(MOBILE, 'phase0', 'phase0.js'), path.join(WWW, 'phase0.js'));
 let total = 0; (function walk(d) { fs.readdirSync(d, { withFileTypes: true }).forEach(e => { const p = path.join(d, e.name); e.isDirectory() ? walk(p) : (total += fs.statSync(p).size); }); })(WWW);
 console.log('www ready: ' + fs.readdirSync(WWW).join(', ') + ' (' + (total / 1024).toFixed(0) + ' KB)');

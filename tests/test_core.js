@@ -424,4 +424,27 @@ t('couple settle-up', () => {
   assert.ok(Core.FILES.expenses.cols.includes('Paid By') && Core.FILES.expenses.cols.includes('Split') && Core.FILES.accounts.cols.includes('Owner'));
 });
 
+t('fx: both directions typed by hand', () => {
+  const cur = [{ Currency: 'IDR', 'Rate to IDR': '1', 'Rate to SGD': '0.00007' }, { Currency: 'SGD', 'Rate to IDR': '14000', 'Rate to SGD': '' }, { Currency: 'THB', 'Rate to IDR': '540', 'Rate to SGD': '0.0385' }, { Currency: 'KRW', 'Rate to IDR': '13', 'Rate to SGD': '' }];
+  const hist = [{ Date: '2026-03-31', Currency: 'THB', 'Rate to IDR': '500', 'Rate to SGD': '0.036' }, { Date: '2026-03-31', Currency: 'SGD', 'Rate to IDR': '13000', 'Rate to SGD': '' }, { Date: '2026-03-31', Currency: 'IDR', 'Rate to IDR': '', 'Rate to SGD': '0.00008' }];
+  const fx = Core.buildFx(cur, hist, '2026-12');
+  assert.strictEqual(fx.factor('IDR', 'SGD', '2026-12').f, 0.00007);          // typed, not 1/14000
+  assert.strictEqual(fx.factor('SGD', 'IDR', '2026-12').f, 14000);
+  assert.strictEqual(fx.factor('THB', 'SGD', '2026-12').f, 0.0385);
+  assert.strictEqual(fx.factor('THB', 'IDR', '2026-12').f, 540);
+  assert.ok(Math.abs(fx.factor('KRW', 'SGD', '2026-12').f - 13 / 14000) < 1e-12);  // blank SGD rate falls back to the IDR rates
+  assert.ok(Math.abs(fx.factor('THB', 'KRW', '2026-12').f - 540 / 13) < 1e-12);
+  assert.strictEqual(fx.factor('THB', 'SGD', '2026-03').f, 0.036);              // month-end history
+  assert.strictEqual(fx.factor('IDR', 'SGD', '2026-03').f, 0.00008);
+  assert.strictEqual(fx.factor('THB', 'IDR', '2026-03').f, 500);
+  assert.strictEqual(fx.factor('THB', 'THB', '2026-12').f, 1);
+  assert.strictEqual(fx.bad.length, 0);
+  const old = Core.buildFx([{ Currency: 'SGD', 'Rate to IDR': '14000' }, { Currency: 'THB', 'Rate to IDR': '540' }], [], '2026-12');   // files from before the SGD column
+  assert.ok(Math.abs(old.factor('THB', 'SGD', '2026-12').f - 540 / 14000) < 1e-12 && old.bad.length === 0);
+  const imp = Core.prepareImport('fx', 'Date,Currency,Rate to IDR,Rate to SGD\n,THB,,0.04\n,IDR,,0.00007\n,IDR,1,\n,SGD,,1\n,KRW,,\n', { currencies: ['IDR', 'SGD', 'THB', 'KRW'], fxCur: { THB: 540 }, fxCurS: {}, fxHist: [] });
+  assert.strictEqual(imp.items.length, 2);
+  assert.deepStrictEqual(imp.items.map(i => i.row.rateS), [0.04, 0.00007]);
+  assert.strictEqual(imp.errors.length, 3);
+});
+
 console.log(n + ' passed');

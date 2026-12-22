@@ -200,42 +200,53 @@ Core.assignExpenseIds = function (rows) {
    that month. If a past month has no history for a currency: nearest earlier month, else nearest
    later, else current rate. Those cases are flagged est=true so the UI can warn. */
 Core.buildFx = function (curRows, histRows, nowYM) {
-  const cur = { IDR: 1 }, hist = {}, bad = [];
+  const cur = { IDR: 1 }, curS = {}, hist = {}, bad = [];
+  const num = v => { const n = Core.parseNum(v); return n > 0 ? n : 0; };
   for (const r of curRows) {
     const c = String(r['Currency'] || '').trim().toUpperCase(); if (!c) continue;
-    const v = Core.parseNum(r['Rate to IDR']);
-    if (!(v > 0)) { bad.push('fx_current: bad rate for ' + c); continue; }
-    if (c !== 'IDR') cur[c] = v;
+    const v = num(r['Rate to IDR']), s = num(r['Rate to SGD']);
+    if (!v && !s) { bad.push('fx_current: bad rate for ' + c); continue; }
+    if (c !== 'IDR' && v) cur[c] = v;
+    if (c !== 'SGD' && s) curS[c] = s;
   }
   for (const r of histRows) {
-    const c = String(r['Currency'] || '').trim().toUpperCase(), d = Core.parseDate(r['Date']), v = Core.parseNum(r['Rate to IDR']);
-    if (!c || !d || !(v > 0)) { bad.push('fx_history: bad row ' + [r['Date'], r['Currency'], r['Rate to IDR']].join(' / ')); continue; }
-    if (c === 'IDR') continue;
+    const c = String(r['Currency'] || '').trim().toUpperCase(), d = Core.parseDate(r['Date']), v = num(r['Rate to IDR']), s = num(r['Rate to SGD']);
+    if (!c || !d || (!v && !s)) { bad.push('fx_history: bad row ' + [r['Date'], r['Currency'], r['Rate to IDR'], r['Rate to SGD']].join(' / ')); continue; }
     const ym = d.slice(0, 7), h = hist[c] || (hist[c] = {});
-    if (!h[ym] || h[ym].date <= d) h[ym] = { date: d, rate: v };
+    if (!h[ym] || h[ym].date <= d) h[ym] = { date: d, rate: c === 'IDR' ? 1 : v, rateS: c === 'SGD' ? 0 : s };
   }
   const yms = {}; Object.keys(hist).forEach(c => yms[c] = Object.keys(hist[c]).sort());
   function rateAt(c, ym) {
-    if (c === 'IDR') return { rate: 1, est: false };
-    if (ym >= nowYM) return cur[c] ? { rate: cur[c], est: false } : null;
+    if (ym >= nowYM || c === 'IDR') {
+      if (c === 'IDR') { const h = hist.IDR && hist.IDR[ym]; return { rate: 1, rateS: ym >= nowYM ? (curS.IDR || 0) : (h ? h.rateS : 0), est: false }; }
+      return (cur[c] || curS[c]) ? { rate: cur[c] || 0, rateS: curS[c] || 0, est: false } : null;
+    }
     const h = hist[c];
-    if (h && h[ym]) return { rate: h[ym].rate, est: false };
+    if (h && h[ym]) return { rate: h[ym].rate, rateS: h[ym].rateS, est: false };
     if (h) {
       let best = null; for (const k of yms[c]) { if (k < ym) best = k; else break; }
-      if (best) return { rate: h[best].rate, est: true };
-      return { rate: h[yms[c][0]].rate, est: true };
+      const k = best || yms[c][0];
+      return { rate: h[k].rate, rateS: h[k].rateS, est: true };
     }
-    return cur[c] ? { rate: cur[c], est: true } : null;
+    return (cur[c] || curS[c]) ? { rate: cur[c] || 0, rateS: curS[c] || 0, est: true } : null;
   }
   const cache = new Map();
+  /* A -> IDR uses A's own "to IDR" rate and A -> SGD uses A's own "to SGD" rate, both typed by you (no forced inverse).
+     Any other pair is derived through IDR. */
   function factor(from, to, ym) {
     const key = from + '>' + to + '@' + ym;
     if (cache.has(key)) return cache.get(key);
     const a = rateAt(from, ym), b = rateAt(to, ym);
-    const out = a && b ? { f: a.rate / b.rate, est: a.est || b.est } : null;
+    let out = null;
+    if (a && b) {
+      if (from === to) out = { f: 1, est: a.est || b.est };
+      else if (to === 'IDR') out = a.rate ? { f: a.rate, est: a.est } : null;
+      else if (to === 'SGD' && a.rateS) out = { f: a.rateS, est: a.est };
+      else if (a.rate && b.rate) out = { f: a.rate / b.rate, est: a.est || b.est };
+    }
     cache.set(key, out); return out;
   }
-  return { factor, rateAt, cur, hist, bad };
+  return { factor, rateAt, cur, curS, hist, bad };
 };
 
 /* ---------------- expenses ---------------- */
@@ -302,8 +313,8 @@ Core.FILES = {
   categories:    { file: 'categories.csv',    cols: ['Category ID', 'Category', 'Subcategory ID', 'Subcategory', 'Icon', 'Active', 'Flow'], key: r => r['Subcategory ID'] || (r['Subcategory'] || '').toLowerCase() },
   currencies:    { file: 'currencies.csv',    cols: ['Currency', 'Default'],             key: r => (r['Currency'] || '').toUpperCase() },
   payment_types: { file: 'payment_types.csv', cols: ['Payment Type', 'Account', 'Type'],                    key: r => (r['Payment Type'] || '').toLowerCase() },
-  fx_current:    { file: 'fx_current.csv',    cols: ['Currency', 'Rate to IDR'],         key: r => (r['Currency'] || '').toUpperCase() },
-  fx_history:    { file: 'fx_history.csv',    cols: ['Date', 'Currency', 'Rate to IDR'], key: r => (r['Date'] || '') + '|' + (r['Currency'] || '').toUpperCase() },
+  fx_current:    { file: 'fx_current.csv',    cols: ['Currency', 'Rate to IDR', 'Rate to SGD'], key: r => (r['Currency'] || '').toUpperCase() },
+  fx_history:    { file: 'fx_history.csv',    cols: ['Date', 'Currency', 'Rate to IDR', 'Rate to SGD'], key: r => (r['Date'] || '') + '|' + (r['Currency'] || '').toUpperCase() },
   accounts:      { file: 'accounts.csv',      cols: ['Name', 'Country', 'Bank', 'Type', 'Currency', 'Note', 'Active', 'Kind', 'Monthly In', 'Owner'], key: r => (r['Name'] || '').toLowerCase() },
   balances:      { file: 'balances.csv',      cols: ['Month', 'Account', 'Amount'],      key: r => (Core.parseMonth(r['Month']) || r['Month'] || '') + '|' + (r['Account'] || '').toLowerCase() },
   packages:      { file: 'packages.csv',      cols: ['ID', 'Name', 'Provider', 'Purchase Date', 'Sessions', 'Expiry Date', 'Price', 'Currency', 'Status', 'Note'], key: r => r['ID'] },
@@ -346,7 +357,6 @@ Core.DEFAULTS = {
 /* Kinds of payment type and account, used for suggestions and grouping. Names are free text in the CSV; these are only defaults. */
 Core.PAY_TYPES = ['Cash', 'Debit card', 'Credit card', 'E-wallet', 'Bank transfer', 'Other'];
 Core.ACCOUNT_TYPES = ['Cash', 'Savings', 'Current / Debit', 'E-wallet', 'Fixed deposit', 'Investment', 'Credit card', 'Loan', 'Other'];
-Core.DEBT_ACCOUNT_TYPES = ['Credit card', 'Loan'];
 Core.isDebtType = t => /credit|loan|mortgage|debt|paylater/i.test(String(t || ''));
 Core.guessPayType = function (name) {
   const n = String(name || '').toLowerCase();
@@ -518,10 +528,10 @@ Core.IMPORT = {
     example: [['#Tokyo', '2027-01-09', '2027-01-14', 'Cherry blossom', '1500', 'SGD', 'tokyo27'], ['# Delete the leading # to use a row. End Date, Budget, Budget Currency and Tag are optional. Tag: expenses carrying this tag count toward the trip even outside its dates.']]
   },
   fx: {
-    label: 'FX rates', file: 'personaldash_template_fx_rates.csv', read: Core.FILES.fx_history.cols, required: ['Currency', 'Rate to IDR'],
-    tpl: ['Date', 'Currency', 'Rate to IDR'],
-    example: [['#2026-11-30', 'THB', '540.10'], ['#', 'KRW', '13.562'],
-      ['# Rate = how many IDR for 1 unit of the currency. A row WITH a date sets that month-end rate in the history. A row with the Date BLANK updates the CURRENT rate. Delete the leading # to use a row.']]
+    label: 'FX rates', file: 'personaldash_template_fx_rates.csv', read: Core.FILES.fx_history.cols, required: ['Currency'],
+    tpl: ['Date', 'Currency', 'Rate to IDR', 'Rate to SGD'],
+    example: [['#2026-11-30', 'THB', '540.10', '0.0383'], ['#', 'KRW', '13.562', ''], ['#', 'IDR', '', '0.0000710'],
+      ['# Rate to IDR = how many IDR for 1 unit of the currency; Rate to SGD = how many SGD for 1 unit. Fill one or both. A row WITH a date sets that month-end rate in the history. A row with the Date BLANK updates the CURRENT rate. Delete the leading # to use a row.']]
   }
 };
 Core.templateText = function (kind) {
@@ -553,7 +563,7 @@ Core.prepareImport = function (kind, text, ctx) {
   if (kind === 'trips') (ctx.existing || []).forEach(r => { const k = Core.tripSig(r); cnt.set(k, (cnt.get(k) || 0) + 1); });
   const byId = new Map(); if (kind === 'expenses') (ctx.existing || []).forEach(r => { const id = String(r['ID'] || '').trim(); if (id && !byId.has(id)) byId.set(id, r); });
   const histMap = new Map();
-  if (kind === 'fx') (ctx.fxHist || []).forEach(r => { const d = Core.parseDate(r['Date']), c = upper(r['Currency']), v = Core.parseNum(r['Rate to IDR']); if (d && c && v > 0) histMap.set(d.slice(0, 7) + '|' + c, v); });
+  if (kind === 'fx') (ctx.fxHist || []).forEach(r => { const d = Core.parseDate(r['Date']), c = upper(r['Currency']), v = Core.parseNum(r['Rate to IDR']), s = Core.parseNum(r['Rate to SGD']); if (d && c) histMap.set(d.slice(0, 7) + '|' + c, { r: v > 0 ? v : undefined, s: s > 0 ? s : undefined }); });
   const sameRate = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
 
   for (const r of tb.rows) {
@@ -626,17 +636,24 @@ Core.prepareImport = function (kind, text, ctx) {
         out.items.push({ line, row, action: 'add', dup, warns: [] });
       }
     } else {
-      const c = upper(r['Currency']), v = pn(r['Rate to IDR'], line), dRaw = String(r['Date'] || '').trim(), d = dRaw ? Core.parseDate(dRaw) : null, errs = [], warns = [];
-      if (!/^[A-Z]{3}$/.test(c)) errs.push('invalid currency "' + r['Currency'] + '"'); else if (c === 'IDR') errs.push('IDR is always 1 - nothing to import');
-      if (!(v > 0)) errs.push('invalid rate "' + r['Rate to IDR'] + '"');
+      const c = upper(r['Currency']), rawV = String(r['Rate to IDR'] || '').trim(), rawS = String(r['Rate to SGD'] || '').trim();
+      const v = rawV === '' ? null : pn(rawV, line), vs = rawS === '' ? null : pn(rawS, line), dRaw = String(r['Date'] || '').trim(), d = dRaw ? Core.parseDate(dRaw) : null, errs = [], warns = [];
+      const okV = v > 0, okS = vs > 0;
+      if (!/^[A-Z]{3}$/.test(c)) errs.push('invalid currency "' + r['Currency'] + '"');
+      if (v !== null && !okV) errs.push('invalid rate "' + rawV + '"'); if (vs !== null && !okS) errs.push('invalid SGD rate "' + rawS + '"');
+      if (!okV && !okS && !errs.length) errs.push('no rate given');
+      if (c === 'IDR' && okV) errs.push('IDR to IDR is always 1 - only a Rate to SGD can be imported for IDR');
+      if (c === 'SGD' && okS) errs.push('SGD to SGD is always 1 - only a Rate to IDR can be imported for SGD');
       if (dRaw && !d) errs.push('invalid date "' + dRaw + '"');
       if (errs.length) { out.errors.push({ line, msg: errs.join('; ') }); continue; }
       if (!ctx.currencies.includes(c)) warns.push('currency ' + c + ' is not in Master data yet (rate is stored; add the currency to use it)');
       let old, action;
-      if (d) { old = histMap.get(d.slice(0, 7) + '|' + c); histMap.set(d.slice(0, 7) + '|' + c, v); } else { old = (ctx.fxCur || {})[c]; }
-      action = old === undefined ? 'add' : (sameRate(v, old) ? 'same' : 'update');
-      if (action === 'update') warns.push('replaces existing rate ' + old);
-      out.items.push({ line, type: d ? 'hist' : 'cur', row: { date: d, cur: c, rate: v }, dup: action === 'same', action, warns });
+      if (d) { old = histMap.get(d.slice(0, 7) + '|' + c); const nw = Object.assign({}, old || {}); if (okV) nw.r = v; if (okS) nw.s = vs; histMap.set(d.slice(0, 7) + '|' + c, nw); }
+      else { const cr = (ctx.fxCur || {})[c], cs = (ctx.fxCurS || {})[c]; old = (cr === undefined && cs === undefined) ? undefined : { r: cr, s: cs }; }
+      const same = old && (!okV || (old.r !== undefined && sameRate(v, old.r))) && (!okS || (old.s !== undefined && sameRate(vs, old.s)));
+      action = old === undefined ? 'add' : (same ? 'same' : 'update');
+      if (action === 'update') warns.push('replaces existing rate ' + [okV && old.r !== undefined ? old.r : '', okS && old.s !== undefined ? old.s + ' SGD' : ''].filter(Boolean).join(' / '));
+      out.items.push({ line, type: d ? 'hist' : 'cur', row: { date: d, cur: c, rate: okV ? v : null, rateS: okS ? vs : null }, dup: action === 'same', action, warns });
     }
   }
   return out;

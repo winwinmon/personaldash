@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pd_bg">#FFFFFF</color>
+    <color name="pd_stroke">#D6E2F3</color>
+    <color name="pd_ink">#0F2A44</color>
+    <color name="pd_mut">#64748B</color>
+    <color name="pd_acc">#2563EB</color>
+    <color name="pd_on_acc">#FFFFFF</color>
+    <color name="pd_warn">#B45309</color>
+    <color name="pd_head">#DBEAFE</color>
+</resources>

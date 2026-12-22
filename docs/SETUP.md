@@ -119,7 +119,7 @@ Files in `PersonalDashboard`, all plain CSV you can open in Excel or Sheets:
 
 ### Differences from your spreadsheet (and why)
 - **Total Amount is not in the file.** It depends on the SGD/IDR toggle and on the FX table, so a stored number would go stale. The app computes it on screen. A formula in a CSV would not work anyway.
-- **FX is stored as IDR per 1 unit of each currency.** Any pair is derived from that (THB→SGD = THB rate ÷ SGD rate), so you keep one number per currency instead of a pair table. Your SGD/IDR rate of 14,088.12 is entered as SGD = 14088.12. For KRW, use 13.562.
+- **FX rates are typed in both directions.** Each currency has a *Rate to IDR* and a *Rate to SGD* that you enter yourself (banks round differently, so the two are not forced to be inverses). Converting into IDR or SGD uses the number you typed for that currency; any other pair is worked out through IDR; a blank SGD rate falls back to the IDR rates. Month-end history is a grid: pick IDR or SGD and a year, rows are currencies, columns are months.
 - **Missing history no longer gives 0.** Your Excel formula returned 0 for a past month with no logged rate (KRW and HKD are not in your history). The app uses the nearest logged month and marks the entry **≈**. The FX page lists every month that needs a real rate, so you can type it in.
 - **Billed Currency** is a new column. Billed Amount is in the reporting currency by default. If a card statement billed a different currency, the app records that currency.
 - **Category** is re-derived from Subcategory every time the app loads. Renaming a subcategory in the app updates all past expenses.
@@ -155,11 +155,11 @@ If the app and your edit collide, rows are merged. The app keeps your hand-added
 - **Home → Where it went** is a donut chart (top 7 categories plus Other). Tap a slice or a row to see its subcategories.
 
 - **Theme:** Settings → Theme. Pink is the default. Lavender, Sky, Mint, Peach and Night (dark) are also there. Your choice is saved in `settings.csv` and follows you to other devices.
-- **Import from CSV:** Settings → *Import from CSV*, or the **⬆ Import CSV** button on the Expenses, Trips and FX pages. For each one:
+- **Import / Export (PC only):** More → *Import / Export*. One page for every dataset (expenses, trips, FX, accounts, balances, packages, installments, categories, currencies, payment types). Each row has **Export all**, **Export period** (uses the From/To dates at the top), **Template** and **Import**. Expenses, trips and FX rates use the importers described below; the other datasets use a simple importer: *Add new rows* (rows whose identity already exists are skipped) or *Replace everything* (asks first). It is hidden on phones and in the Android app. For each one:
   1. Tap **⬇ Template**, open it in Excel or Sheets, and fill in your rows below the header.
   2. Tap **⬆ Import**, choose your file, and read the preview.
   3. Tap **Import**. By default rows are **added** and rows that already exist are skipped (you can untick that). Nothing is ever deleted.
-  - **Updating existing rows:** choose **Add + update existing** at the top of the import sheet. For expenses: tap **⬇ Export current (with IDs)**, change the cells you want in Excel, and import that file. Rows are matched by the **ID** column, and only the columns present in the file are changed (a blank cell clears the field). You can also keep just `ID` plus the one column you want to change. For trips, rows are matched by **Name** (add a Start Date column if two trips share a name). FX rates always update the month/currency they name. The preview shows old → new before anything is saved.
+  - **Updating existing rows:** choose **Add + update existing** at the top of the import sheet. For expenses: use **Export all** on the Import / Export page, then (with IDs)**, change the cells you want in Excel, and import that file. Rows are matched by the **ID** column, and only the columns present in the file are changed (a blank cell clears the field). You can also keep just `ID` plus the one column you want to change. For trips, rows are matched by **Name** (add a Start Date column if two trips share a name). FX rates always update the month/currency they name. The preview shows old → new before anything is saved.
   - Rows whose first cell starts with `#` are comments and are ignored. The template's example rows start with `#`. Delete the `#` to use one.
   - Rows with problems are skipped and listed with their row number. The reasons are also written to the Error log.
   - Unknown subcategories, currencies or payment types are still imported but flagged with a warning.
@@ -245,3 +245,10 @@ It does **not** predict future spending you have not logged yet, so it is optimi
 - **Categories have a Kind.** Credit = money out (all your current categories). Debit = money in. Edit a category to change it. A new **Income** category with Salary, Pocket money, Sales, Bonus, Interest and dividends, Refund, Gift received and Other income is added once to your existing data (and seeded for new users). Delete or rename them freely.
 - Income entries use the normal Add form. They show as green +amounts, never count as spending (totals, pie, trips, widget), and appear in a "Money in" card with the month's net. If a payment type is linked to an account, logged income counts as money in for that account's forecast.
 - **Couple** (Settings): names, Paid by / Split on expenses, a Settle up card, and an Owner on accounts. New columns: `Paid By`, `Split` (expenses.csv), `Owner` (accounts.csv), `Flow` (categories.csv). Older files still load. Plan and limits: docs/COUPLE.md.
+
+
+## Payment term, amounts and exports (this version)
+- **Payment term** on the Add expense form: *Direct* (default) or *Installment*. With Installment the Amount is the total price and Save becomes *Next: set payments*; the first payment is recorded as an expense and the rest are tracked as debts. The package form has the same control (*Direct*, *Installment*, *Don't record*).
+- **Amount boxes** group thousands while you type (1,234,567.89). Dot is the decimal mark.
+- **Expenses page:** the Filter button sits to the left of the search box.
+- **Settings → Couple:** read-only fields (your Google account, the locked partner email) share one greyed style.

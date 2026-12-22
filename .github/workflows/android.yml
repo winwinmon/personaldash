@@ -17,7 +17,7 @@ jobs:
           PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KS" ] || [ -z "$PW" ]; then
-            echo "::error::Missing repository secrets ANDROID_KEYSTORE_B64 and/or ANDROID_KEYSTORE_PASSWORD (see docs/PHASE0.md, step 2)."
+            echo "::error::Missing repository secrets ANDROID_KEYSTORE_B64 and/or ANDROID_KEYSTORE_PASSWORD (see docs/ANDROID.md, step 2)."
             exit 1
           fi
 

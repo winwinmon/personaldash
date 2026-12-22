@@ -57,7 +57,7 @@ function makeDrive() {
   ok(/Not connected to Google Drive/.test($('#page').textContent), 'native: shows not connected before first sign-in');
   ok(swRegs === 0, 'native: no service worker registered', swRegs);
   L().go('settings'); await sleep(100);
-  ok(!$('#cid') && /Android app/.test($('#page').textContent) && !!$('[data-a=phase0]'), 'native: no Client ID field, Android card present');
+  ok(!$('#cid') && /Android app/.test($('#page').textContent), 'native: no Client ID field, Android card present');
   w.PersonalDash.ACTIONS.connect(); await sleep(1500);
   ok(auth.calls[0] === false && auth.calls[1] === true && auth.calls.length >= 2, 'native: connect = silent try, then Google screen once', auth.calls);
   ok(!!drive.byName('settings.csv') && !!drive.byName('expenses.csv'), 'native: Drive folder and CSV files created via native token', drive.calls.slice(0, 6));
@@ -90,6 +90,7 @@ function makeDrive() {
     w.document.dispatchEvent(new w.Event('visibilitychange')); await sleep(400);
     ok(L().S.expenses.tbl.rows.filter(r => r['ID'] === 'w-test0001').length === 1 && wb.outbox.length === 0, 'widget: the same entry is never imported twice');
     L().S.expenses.tbl.rows.push(Object.assign(L().blankRow('expenses'), { 'Date': today, 'Category': 'Food', 'Subcategory': sub0, 'Currency': cur0, 'Amount': '3', 'ID': 'e-widgetcheck' })); L().commit('expenses'); await sleep(1200);
+    ok(/^\d{4}-\d{2}-\d{2}$/.test(sn.day) && typeof sn.today === 'string' && typeof sn.top === 'string', 'widget: snapshot carries today and top category for the extra lines', [sn.day, sn.today, sn.top]);
     ok(wb.snaps[wb.snaps.length - 1].spent !== sn.spent, 'widget: snapshot refreshes after a change', [sn.spent, wb.snaps[wb.snaps.length - 1].spent]);
   }
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

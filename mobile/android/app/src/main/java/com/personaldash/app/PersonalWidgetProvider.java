@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
 import android.content.Intent;
+import android.view.View;
 import android.widget.RemoteViews;
 
 import org.json.JSONArray;
@@ -29,23 +30,31 @@ public class PersonalWidgetProvider extends AppWidgetProvider {
         String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
 
         if (s == null) {
-            v.setTextViewText(R.id.w_main, "Open PersonalDash");
-            v.setTextViewText(R.id.w_sub, "to load your numbers");
-            v.setTextViewText(R.id.w_trip, "");
-            v.setTextViewText(R.id.w_due, "");
-            v.setTextViewText(R.id.w_foot, "");
+            line(v, R.id.w_main, "Open PersonalDash");
+            line(v, R.id.w_sub, "to load your numbers");
+            line(v, R.id.w_today, "");
+            line(v, R.id.w_top, "");
+            line(v, R.id.w_trip, "");
+            line(v, R.id.w_due, "");
+            line(v, R.id.w_foot, "");
         } else {
             String month = s.optString("month", "");
             boolean stale = !month.isEmpty() && !today.startsWith(month);
-            v.setTextViewText(R.id.w_main, stale ? "—" : s.optString("spent", "—"));
-            v.setTextViewText(R.id.w_sub, stale ? "Open the app to refresh" : "spent in " + s.optString("monthLabel", month));
-            v.setTextViewText(R.id.w_trip, tripLine(s.optJSONArray("trips"), today));
+            line(v, R.id.w_main, stale ? "—" : s.optString("spent", "—"));
+            line(v, R.id.w_sub, stale ? "Open the app to refresh" : "spent in " + s.optString("monthLabel", month));
+            // "today" is only shown while the snapshot is from today, so it never shows yesterday's number
+            String t = s.optString("today", "");
+            line(v, R.id.w_today, !stale && today.equals(s.optString("day", "")) && !t.isEmpty() ? "\uD83E\uDDFE  Today  " + t : "");
+            String top = s.optString("top", "");
+            line(v, R.id.w_top, !stale && !top.isEmpty() ? "\uD83D\uDCCA  Top  " + top : "");
+            String trip = tripLine(s.optJSONArray("trips"), today);
+            line(v, R.id.w_trip, trip.isEmpty() ? "" : "\u2708\uFE0F  " + trip);
             int due = s.optInt("due", 0);
-            v.setTextViewText(R.id.w_due, due > 0 ? due + " installment" + (due == 1 ? "" : "s") + " due" : "");
+            line(v, R.id.w_due, due > 0 ? "\uD83D\uDCB3  " + due + " installment" + (due == 1 ? "" : "s") + " due" : "");
             String foot = "";
             if (waiting > 0) foot = waiting + " waiting to sync (opens with the app)";
             else if (s.optLong("at", 0) > 0) foot = "Updated " + new SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(new Date(s.optLong("at")));
-            v.setTextViewText(R.id.w_foot, foot);
+            line(v, R.id.w_foot, foot);
         }
 
         int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
@@ -57,6 +66,11 @@ public class PersonalWidgetProvider extends AppWidgetProvider {
         v.setOnClickPendingIntent(R.id.w_add, PendingIntent.getActivity(ctx, 2, add, flags));
 
         mgr.updateAppWidget(ids, v);
+    }
+
+    private static void line(RemoteViews v, int id, String text) {
+        v.setTextViewText(id, text);
+        v.setViewVisibility(id, text == null || text.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     /** "Tokyo: in 12 days" / "Tokyo: day 3 of 7" for the first trip that has not ended. Computed here so it stays right without opening the app. */

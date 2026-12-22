@@ -1,8 +1,8 @@
 # Home-screen widget (Android)
 
 ## What it does
-- **Widget:** this month's spending, a countdown to your next trip (or "day 3 of 7" while you are on it), and how many installments are due. Tap the widget to open the app.
-- **"+" button:** opens a small Add expense screen (amount, currency, subcategory, optional payment type and note). It works without internet and without Google sign-in.
+- **Widget:** this month's spending, today's spending, your top category this month, a countdown to your next trip (or "day 3 of 7" while you are on it), and how many installments are due. Lines with nothing to show are hidden. Tap the widget to open the app.
+- **"+ Add" button:** opens a small Add expense screen (amount, currency, subcategory, optional payment type and note). It works without internet and without Google sign-in.
 - Entries typed there wait on the phone. **They are added to your expenses (and synced to Drive) the next time you open the app.** The widget footer shows "N waiting to sync" until then.
 
 ## Install it
@@ -20,6 +20,7 @@
 ## Limits (please read)
 - The widget cannot reach Drive by itself. Its numbers are only as fresh as the last time the app was open. The trip countdown is calculated on the phone, so it stays correct. At the start of a new month the widget shows "Open the app to refresh" until you do.
 - Android skins such as OnePlus's can stop apps from refreshing in the background. The widget never needs background work for its numbers, but if it ever looks blank after a restart, open the app once.
-- The widget uses a fixed light sky style; it does not follow dark mode or your chosen theme yet.
+- The widget follows the phone's light/dark mode (sky blue); it does not follow your in-app theme.
+- "Today" is only shown while the last snapshot is from today, so the widget never shows yesterday's number as today's.
 - The numbers are stored in the app's private storage on the phone, unencrypted. If you use the app lock, note that the widget shows the month's total even while the app is locked. Tell me if you want an option to hide amounts on the widget.
 - Installments are not confirmed from the widget yet; it only shows how many are due.
